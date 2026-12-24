@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Bastion · Firewall console</title>
+<style>
+*{box-sizing:border-box} :root{color-scheme:dark;--bg:#101115;--card:#191b21;--line:#2c2e37;--mut:#a0a4b4;--lav:#afa1ff;--green:#62dbaf;--red:#ff907e;--gold:#efbc68;--text:#eff0f6}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 "Segoe UI",Arial,sans-serif;font-variant-numeric:tabular-nums}
+button,input,select,textarea{font:inherit;color:inherit;background:#20222b;border:1px solid #373a46;border-radius:7px;padding:8px 12px;max-width:100%}
+button,select,summary{cursor:pointer}button,.row,.bar,.tag,nav a{display:inline-flex;align-items:center;gap:9px}button{justify-content:center;font-weight:500;font-size:13px}button:hover,nav a:hover{background:#30323e;color:white}button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:2px solid var(--lav);outline-offset:2px}
+svg.i{width:18px;height:18px;flex:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;fill:none}
+.row,.bar{display:flex;flex-wrap:wrap}.bar{justify-content:space-between}.gap{gap:17px}
+a{text-decoration:none;color:inherit}.plain,.link{background:none;border:0;padding:5px;color:var(--mut)}.link{color:var(--lav)}.primary{background:var(--lav);color:#191631;border-color:transparent;font-weight:600}.primary:hover{background:#c6bcff;color:#191631}
+aside{position:fixed;inset:0 auto 0 0;width:218px;background:#14151b;border-right:1px solid var(--line);display:flex;flex-direction:column;padding:0 14px;z-index:5;overflow:auto}
+.brand{display:flex;align-items:center;font-size:24px;font-weight:650;letter-spacing:-.9px;gap:10px;padding:23px 11px 34px}
+nav a{display:flex;padding:11px 13px;gap:13px;color:#b4b8c7;margin:3px 0;border-radius:8px;font-weight:500}nav a.active{background:#29263f;color:#c1b5ff}
+nav a:nth-child(6){margin-top:26px}nav a:nth-child(5){margin-bottom:16px}nav hr{border:0;border-bottom:1px solid var(--line);margin:20px 10px}
+.count{margin-left:auto;background:#473127;color:#ffba83;padding:0 7px;font-size:12px;border-radius:5px}
+.bottom{margin-top:auto;padding:26px 8px 20px}.avatar{display:grid;place-items:center;border-radius:50%;width:34px;height:34px;background:#333047;color:#c9beff;font-weight:600}
+main{margin-left:218px}header{height:66px;border-bottom:1px solid var(--line);padding:0 3.1%;color:#bdc0ce;font-size:13px}
+#app{max-width:1570px;margin:auto;padding:27px 3.1% 42px}
+h1,h2,h3,p{margin:0}h1{font-size:29px;letter-spacing:-1px;font-weight:600}h2{font-size:17px;letter-spacing:-.3px;font-weight:600}h3{font-size:14px;font-weight:600}
+small,.small{font-size:12px;color:var(--mut)}.mut,p{color:var(--mut)}.green{color:var(--green)}.red{color:var(--red)}.lav{color:var(--lav)}.gold{color:var(--gold)}
+.tag{font-size:12px;line-height:1.6;gap:6px;padding:2px 8px;border-radius:6px;background:color-mix(in srgb,currentColor 10%,transparent);white-space:nowrap;font-weight:500}
+.dot{width:7px;height:7px;border-radius:50%;background:currentColor;display:inline-block;flex:none}
+.grid{display:grid;grid-template-columns:minmax(0,2.18fr) minmax(265px,1fr);gap:18px;margin:22px 0 18px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:13px;min-width:0;overflow:hidden}
+.pad{padding:21px 23px}.stack>*+*{margin-top:16px}.top{margin-top:20px}
+.stats{display:flex;margin:20px 0;gap:0}.stats>div{padding:0 6%;border-left:1px solid var(--line)}.stats>div:first-child{padding-left:0;border:none}.stats>div:last-child{padding-right:0}
+.stats strong{display:block;font-weight:550;font-size:clamp(22px,2vw,32px);letter-spacing:-.8px;margin-top:3px}
+.chart{position:relative;margin-top:auto;min-height:161px;flex:1}.chart>svg{width:100%;height:100%;position:absolute;inset:0;overflow:visible}.chart .tick{position:absolute;font-size:11px;color:var(--mut)}
+#tip{position:absolute;background:#262934;border:1px solid #494958;border-radius:7px;pointer-events:none;padding:8px 12px;font-size:12px;display:none;box-shadow:0 5px 14px #0005;z-index:2}
+.flexcol{display:flex;flex-direction:column}.gauge{margin:12px auto 0;width:190px;max-width:100%;position:relative;text-align:center}.gauge strong{font-size:32px;letter-spacing:-1px;display:block;line-height:1.1;font-weight:600}.center{position:absolute;bottom:8px;width:100%}
+.health{display:grid;gap:10px;margin-top:12px;font-size:13px}.health .bar{color:#bdc1ce}.health b{font-weight:550;color:white}
+.scroll{overflow:auto}table{width:100%;border-collapse:collapse;font-size:13px;white-space:nowrap;text-align:left}
+td,th{padding:13px 15px;border-top:1px solid var(--line);font-weight:400}td:first-child,th:first-child{padding-left:23px}td:last-child,th:last-child{padding-right:22px}
+th{color:var(--mut);font-size:12px;background:#16181e}tr[data-act]{cursor:pointer}tbody tr[data-act]:hover{background:#232530}
+.mono,code,textarea{font:13px/1.6 Consolas,"Courier New",monospace}
+td .i,button .i{width:16px;height:16px}td .i{vertical-align:middle}
+.toolbar{padding:16px 22px}.segment{background:#111319;padding:3px;border-radius:8px;display:inline-flex;gap:2px;flex-wrap:wrap}.segment button{background:none;border:none;color:var(--mut);padding:5px 12px;font-size:12px}.segment .on,.segment button:hover{color:white;background:#30323e;border-radius:5px}
+dialog{color:inherit;background:var(--card);border:1px solid #40424d;border-radius:15px;width:min(560px,95vw);padding:24px;max-height:92dvh}dialog::backdrop{background:#06070bb5;backdrop-filter:blur(3px)}
+dialog .body{margin-top:21px}.box{background:#12141a;padding:15px;border:1px solid var(--line);border-radius:9px;overflow-wrap:anywhere}
+label{display:grid;gap:6px;color:#c9cbd6;font-size:13px}input,select,textarea{font-size:13px}textarea{resize:vertical;width:100%;min-height:265px}
+.fields{display:grid;grid-template-columns:1fr 1fr;gap:14px}.wide{grid-column:1/-1}
+#notice{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#363447;color:white;border-radius:9px;box-shadow:0 5px 20px #0007;z-index:10;padding:12px 20px;max-width:90%}
+#pending:not(:empty){padding:12px 3%;background:#332c21;color:var(--gold)}
+#menu,#shade{display:none}.divider{border-top:1px solid var(--line);padding-top:16px}
+.track{height:6px;background:var(--line);border-radius:8px;overflow:hidden;margin-top:8px}.track div{height:100%;background:var(--lav)}
+@media(max-width:1100px){aside{width:185px;padding:0 9px}main{margin-left:185px}.pad{padding:18px}.grid{gap:12px;grid-template-columns:minmax(0,1.9fr) minmax(235px,1fr)}.stats>div{padding:0 4%}}
+@media(max-width:940px){aside{display:none;width:215px}main{margin:0}#menu{display:flex}body.open aside{display:flex}body.open #shade{display:block;position:fixed;inset:0;background:#0009;z-index:4}}
+@media(max-width:720px){.grid{grid-template-columns:1fr}.grid .card{min-height:0}.chart{height:175px;flex:auto}.stats>div{padding:0 5%}.toolbar{padding:15px}.grid{margin-top:14px}.desk{display:none}h1{font-size:24px}.fields{grid-template-columns:1fr}header{height:56px}#app{padding-top:18px}.small,small{font-size:11px}.stats strong{font-size:21px}.pad{padding:16px}.gap{gap:10px}.stats{margin:14px 0 20px}.row{gap:7px}}
+@media(min-width:941px){button[data-act="menu"]{display:none}}
+@media(max-width:720px){
+#results table,#results tbody{display:block}
+#results thead,#results td:nth-child(4),#results td:nth-child(7),#results td:last-child{display:none}
+#results tr[data-act]{display:grid;grid-template-columns:1fr auto auto;align-items:center;gap:5px 8px;padding:12px 15px;border-top:1px solid var(--line)}
+#results td{padding:0;border:0;font-size:12px}
+#results td:first-child{grid-area:1/2;justify-self:end}
+#results td:nth-child(2){grid-area:1/1;font-weight:600}
+#results td:nth-child(3){grid-area:2/1}
+#results td:nth-child(5){grid-area:2/2;justify-self:end;color:var(--mut)}
+#results td:nth-child(5):before{content:"Port "}
+#results td:nth-child(6){grid-area:1/3/3/4}
+#results td:nth-child(6) small{display:block}
+#results td[colspan]{display:block;padding:14px;white-space:normal}
+}
+</style></head><body>
+<div id="shade" data-act="menu"></div>
+<aside><a href="#overview" class="brand"><svg width="32" height="35" viewBox="0 0 32 35" fill="#b5a6ff"><path d="M1 4l6-2v7l6-2V1h6v6l6 2V2l6 2v17L16 34 1 21zm6 11v4l6 5V13zm12-2v11l6-5v-4z" fill-rule="evenodd"/></svg>Bastion</a>
+<nav></nav>
+<div class="bottom stack"><div class="small row"><i class="dot green"></i> Local daemon <span style="margin-left:auto">v0.1</span></div><div class="divider row"><span class="avatar">M</span><div>maaz<br><small>Administrator</small></div></div></div></aside>
+<main><header class="bar"><div class="row" id="host"></div><div class="row gap" id="actions"></div></header>
+<div id="pending"></div><div id="app"></div></main>
+<dialog id="dlg"></dialog><div id="notice" role="status" hidden></div>
+<script>
+const $=s=>document.querySelector(s), app=$('#app'),dlg=$('#dlg')
+const icons={
+overview:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+traffic:'M2 12h5l3-9 4 18 3-9h5',
+policies:'M12 2 3 6v6q0 6 9 10 9-4 9-10V6z M8 12l3 3 5-6',
+lab:'M9 3h6 M10 3v7l-6 9q-1 2 2 2h12q3 0 2-2l-6-9V3 M7 15h10',
+intel:'M10 3a4 4 0 0 0-5 5q-5 4 0 8a4 4 0 0 0 7 4V5q0-2-2-2 M14 3a4 4 0 0 1 5 5q5 4 0 8a4 4 0 0 1-7 4 M5 8l3 2 M19 8l-3 2 M5 16l3-2 M19 16l-3-2',
+audit:'M6 3h12v18H6z M9 8h6 M9 12h6 M9 16h4',
+settings:'M3 6h5m4 0h9M3 12h10m4 0h4M3 18h4m4 0h10 M8 4h4v4H8z M13 10h4v4h-4z M7 16h4v4H7z',
+host:'M3 4h18v13H3z M8 21h8 M12 17v4',
+bell:'M5 10a7 7 0 1 1 14 0q0 5 2 7H3q2-2 2-7 M10 21h4',
+right:'M9 6l6 6-6 6',out:'M6 18 18 6M6 6h12v12',in:'M18 6 6 18M18 18H6V6',arrow:'M4 12h16m-6-6 6 6-6 6',
+clock:'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18 M12 7v5l3 2',
+refresh:'M20 10a8 8 0 1 0 0 5 M20 4v6h-6',close:'M6 6l12 12M6 18 18 6',menu:'M3 6h18M3 12h18M3 18h18',
+check:'M4 12l5 5L20 6',plus:'M5 12h14M12 5v14',pause:'M8 5v14M16 5v14',play:'M7 4l12 8-12 8z'}
+const ic=k=>'<svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="'+icons[k]+'"/></svg>'
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
+const btn=(a,t,cl='',title='')=>'<button type="button" class="'+cl+'" data-act="'+a+'" '+(title?'aria-label="'+title+'" title="'+title+'"':'')+'>'+t+'</button>'
+const tag=(s,c='lav')=>'<span class="tag '+c+'">'+s+'</span>'
+const pages={overview:'Overview',traffic:'Traffic',policies:'Policies',lab:'Testing Lab',intel:'Intelligence',audit:'Audit logs',settings:'Settings'}
+const local='10.10.1.10'
+const samples=[
+['Firefox','out','93.184.216.34','TCP',443],['sshd','in','203.0.113.42','TCP',22],['systemd-resolved','out','1.1.1.1','UDP',53],['Code','out','140.82.112.4','TCP',443],['Unknown','in','198.51.100.8','TCP',3389],['sshd','in','10.10.1.2','TCP',22],['curl','out','192.0.2.16','TCP',80],['chronyd','out','192.0.2.7','UDP',123],['Unknown','in','192.0.2.33','TCP',8080],['Firefox','out','203.0.113.66','TCP',443],['systemd-resolved','out','9.9.9.9','UDP',53],['Python','out','198.51.100.7','TCP',8443]]
+let rules=[['Trusted SSH','in','TCP',22,'10.10.1.2','allow'],['Block remote SSH','in','TCP',22,'*','drop'],['Web access','out','TCP',443,'*','allow'],['DNS queries','out','UDP',53,'*','allow'],['Block remote desktop','in','TCP',3389,'*','drop'],['Network time','out','UDP',123,'*','allow'],['HTTP access','out','TCP',80,'*','allow'],['Local database','in','TCP',5432,'10.10.1.3','allow']].map(([name,direction,protocol,port,remote,action])=>({name,direction,protocol,port,remote,action}))
+let version=12,next=13,base=null,end=0,mode='Enforcing',range=1,filter='All',search='',mask=false,retention=7,paused=false,unread=2,events=[],page,tests=[],draft=null,edited=-1,run=false,shadow=null
+const time=ms=>new Date(ms).toTimeString().slice(0,8), logs=[['Policy v12 confirmed','maaz'],['Regression suite completed','Testing Lab'],['Enforcement enabled','maaz']].map(([what,who],i)=>[time(Date.now()-(i+1)*362000),who,what])
+const audit=what=>logs.unshift([time(Date.now()),'maaz',what])
+const fmt=x=>mask?x.split('.').slice(0,2).join('.')+'.×.×':x
+const decide=(s,rs=rules)=>{let i=rs.findIndex(r=>r.direction===s[1]&&r.protocol===s[3]&&r.port===s[4]&&(r.remote==='*'||r.remote===s[2]));return {i,action:i<0?s[1]==='in'?'drop':'allow':rs[i].action,name:i<0?'Directional default':rs[i].name}}
+const verdict=a=>tag((a==='allow'?ic('check'):ic('close'))+a[0].toUpperCase()+a.slice(1),a==='allow'?'green':'red')
+let serial=0
+function add(s,ms){events.unshift({s,ms,id:++serial,rs:rules,v:version,m:mode,...decide(s)});events.length=Math.min(100,events.length)}
+function seed(){events=[];samples.forEach((_,i)=>add(samples[11-i],Date.now()-(11-i)*3900))}
+seed()
+const pop=(title,body)=>{dlg.innerHTML='<div class="bar"><h2>'+title+'</h2>'+btn('close',ic('close'),'plain','Close')+'</div><div class="body stack">'+body+'</div>';if(!dlg.open)dlg.showModal()}
+let timer
+function note(s){let n=$('#notice');n.hidden=false;n.textContent=s;clearTimeout(timer);timer=setTimeout(()=>n.hidden=true,3000)}
+function go(k){dlg.close();document.body.classList.remove('open');if(location.hash==='#'+k)render();else location.hash=k}
+const seg=(items,on,prefix)=>'<div class="segment">'+items.map(x=>btn(prefix+':'+x,x,on===x?'on':'')).join('')+'</div>'
+const table=(head,rows)=>'<div class="scroll"><table><thead><tr>'+head.map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+rows+'</tbody></table></div>'
+function render(){
+page=location.hash.slice(1);if(!Object.hasOwn(pages,page))page='overview'
+$('nav').innerHTML=Object.entries(pages).map(([k,t])=>(k==='audit'?'<hr>':'')+'<a href="#'+k+'" class="'+(page===k?'active':'')+'">'+ic(k)+t+(k==='intel'&&unread?'<span class="count">'+unread+'</span>':'')+'</a>').join('')
+$('#host').innerHTML=btn('menu',ic('menu'),'plain','Menu')+ic('host')+' ubuntu-wsl <span class="desk mut">/ &nbsp; '+fmt(local)+'</span>'
+$('#actions').innerHTML=tag('Demo data','mut')+btn('alerts',ic('bell')+(unread?'<i class="dot gold"></i>':''),'plain','Notifications')
+app.innerHTML='<div class="bar"><div class="row gap"><h1>'+pages[page]+'</h1>'+tag('<i class="dot"></i>'+mode,mode==='Enforcing'?'green':'gold')+'</div><div class="row" id="tools"></div></div><div id="content"></div>'
+let c=$('#content'),tools=$('#tools')
+if(page==='overview'){
+tools.innerHTML='<select aria-label="Chart time range" id="range">'+['Last 15 min','Last hour','Last 24 hours'].map((x,i)=>'<option '+(range===i?'selected':'')+'>'+x+'</option>').join('')+'</select>'+btn('refresh',ic('refresh'),'','Refresh overview')
+$('#range').onchange=e=>{range=e.target.selectedIndex;render()}
+let n=coverage(),pc=Math.round(100*n/rules.length)
+c.innerHTML='<div class="grid"><section class="card pad flexcol"><div class="bar"><h2>Network activity</h2><small>Connections / '+['15 sec','min','24 min'][range]+'</small></div><div class="stats" id="stats"></div><div id="chart" class="chart"></div></section><section class="card pad"><div class="bar"><h2>Policy health</h2>'+tag('v'+version)+'</div><div class="gauge"><svg viewBox="0 0 200 116"><path d="M12 105a88 88 0 0 1 176 0" pathLength="100" fill="none" stroke="#333440" stroke-width="14" stroke-dasharray="1.5 1"/><path d="M12 105a88 88 0 0 1 176 0" pathLength="100" fill="none" stroke="var(--lav)" stroke-width="14" stroke-dasharray="1.5 1" stroke-dashoffset="0" id="arc"/></svg><div class="center"><strong>'+pc+'%</strong><small>Rule coverage</small></div></div><div class="health"><div class="bar">Active rules <b>'+rules.length+'</b></div><div class="bar">Rules exercised <b>'+n+' / '+rules.length+'</b></div><div class="bar">Regression tests <span class="'+(fails()?'red':'green')+'">'+(suite().length-fails())+' / '+suite().length+' passed</span></div></div><div class="bar top divider"> '+btn('go:lab','View test results '+ic('arrow'),'link')+'</div></section></div><div id="feed"></div>'
+$('#arc').setAttribute('d','M12 105a88 88 0 0 1 176 0');$('#arc').setAttribute('pathLength',100);$('#arc').outerHTML='<g transform="translate(100 105)">'+Array.from({length:40},(_,i)=>'<path transform="rotate('+(i*180/39-90)+')" d="M0 -81V-95" stroke-width="4.4" stroke="'+(i<Math.round(pc*.4)?'#ac9bff':'#363843')+'"/>').join('')+'</g>'
+chart();feed()
+}else if(page==='traffic'){tools.innerHTML=btn('pause',ic(paused?'play':'pause')+(paused?'Resume':'Pause'));c.innerHTML='<div id="feed" class="top"></div>';feed()}
+else if(page==='policies')policy(c,tools)
+else if(page==='lab')lab(c,tools)
+else if(page==='intel')intel(c)
+else if(page==='audit')c.innerHTML='<section class="card top"><div class="toolbar bar"><h2>Administrative history</h2>'+btn('export','Export JSON')+'</div>'+table(['Time','Actor','Activity'],logs.map(r=>'<tr>'+r.map(x=>'<td>'+esc(x)+'</td>').join('')+'</tr>').join(''))+'</section>'
+else settings(c)
+pending()
+}
+
+let shift=0
+function chart(){
+let a=[],b=[],t=938+shift+range*939,r=()=>((t=t*16807%2147483647)/2147483647),scale=[1,4,80][range]
+for(let i=0;i<121;i++){let x=i/120,p=(m,w)=>Math.exp(-((x-m)**2)/w)
+a.push(Math.round(scale*(19+4*Math.sin(x*33)+r()*10+19*p(.18,.001)+30*p(.41,.002)+12*p(.54,.001)+27*p(.74,.002)+17*p(.94,.002)+r()*8)))
+b.push(Math.round(scale*(2+r()*4+6*p(.19,.0006)+10*p(.41,.0005)+11*p(.76,.001)+5*p(.9,.001))))}
+const sum=x=>Math.round(x.slice(0,120).reduce((n,v)=>n+v)/2),max=scale*72
+$('#stats').innerHTML=[['Total',sum(a)+sum(b),''],['Allowed',sum(a),'lav'],['Blocked',sum(b),'red']].map(([k,v,c])=>'<div><span class="small row">'+(c?'<i class="dot '+c+'"></i>':'')+k+'</span><strong>'+v.toLocaleString('en-US')+'</strong></div>').join('')
+const line=(ar,c,k)=>{let d=ar.map((v,i)=>(i?'L':'M')+(i*10)+' '+(200-v/max*200)).join(' ');return '<defs><linearGradient id="'+k+'" x2="0" y2="1"><stop stop-color="'+c+'" stop-opacity=".32"/><stop offset="1" stop-color="'+c+'" stop-opacity=".01"/></linearGradient></defs><path d="'+d+'V200H0Z" fill="url(#'+k+')"/><path d="'+d+'" stroke="'+c+'" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke" fill="none"/>'}
+let ticks='',grid=''
+for(let i=0;i<=4;i++){ticks+='<span class="tick" style="left:0;top:'+i*25+'%;transform:translateY(-50%)">'+max*(4-i)/4+'</span>';grid+='<path d="M0 '+i*50+'h1200" stroke="#353640" stroke-dasharray="4 4"/>'}
+const label=i=>time(Date.now()-(120-i)*[7500,30000,720000][range]).slice(0,5)
+for(let i=0;i<=4;i++)ticks+='<span class="tick" style="left:'+i*25+'%;bottom:-26px;transform:translateX(-'+i*25+'%)">'+(i===4?'Now':label(i*30))+'</span>'
+let el=$('#chart');el.style.margin='10px 0 28px 0';el.innerHTML='<div style="position:absolute;inset:0 0 0 37px;min-height:0" class="chart">'+ticks.replaceAll('left:0;top','left:-37px;top')+'<svg viewBox="0 0 1200 200" preserveAspectRatio="none">'+grid+line(a,'#ad9bff','a')+line(b,'#ff907e','b')+'</svg><div id="tip"></div></div>'
+let inner=el.firstChild;inner.onpointermove=e=>{let w=inner.offsetWidth,i=Math.max(0,Math.min(120,Math.round(120*(e.clientX-inner.getBoundingClientRect().left)/w))),tip=$('#tip');tip.style.cssText='display:block;top:4px;left:'+Math.min(w-125,i*w/120)+'px';tip.innerHTML=label(i)+'<br><span class="lav">'+a[i]+' allowed</span><br><span class="red">'+b[i]+' blocked</span>'};inner.onpointerleave=()=>$('#tip').style.display='none'
+}
+function feed(){
+let overview=page==='overview'
+$('#feed').innerHTML='<section class="card"><div class="toolbar bar"><div class="row gap"><h2>'+(overview?'Recent connections':'Connection history')+'</h2>'+(paused?tag('Paused','gold'):'<span class="green row" style="font-size:12px"><i class="dot"></i>Live</span>')+'</div><div class="row gap">'+(!overview?'<input id="search" type="search" placeholder="Search app, IP or port" aria-label="Search traffic" value="'+esc(search)+'">':'')+seg(['All','Allowed','Blocked'],filter,'filter')+(overview?btn('go:traffic','View all '+ic('arrow'),'link'):'')+'</div></div><div id="results"></div></section>'
+if($('#search'))$('#search').oninput=e=>{search=e.target.value;rows()}
+rows()
+}
+function rows(){
+if(!$('#results'))return
+let list=events.filter(e=>(filter==='All'||(filter==='Allowed')===(e.action==='allow'))&&(page==='overview'||[...e.s,e.name].join(' ').toLowerCase().includes(search.toLowerCase())))
+$('#results').innerHTML=table(['Time','Application','Remote address','Protocol','Port','Verdict','Matched rule',''],list.slice(0,page==='overview'?6:100).map(({s,id,ms,action,name,m})=>'<tr tabindex="0" data-act="event:'+id+'"><td class="mut mono">'+time(ms)+'</td><td>'+s[0]+'</td><td class="mono"><span class="'+(s[1]==='out'?'lav':'gold')+'" title="'+(s[1]==='out'?'Outbound':'Inbound')+'">'+ic(s[1])+'</span> '+fmt(s[2])+'</td><td class="mut">'+s[3]+'</td><td class="mono">'+s[4]+'</td><td>'+verdict(action)+(m==='Monitor'?' <small>sim.</small>':'')+'</td><td class="mut">'+esc(name)+'</td><td class="mut">'+ic('right')+'</td></tr>').join('')||'<tr><td colspan="8">No matching connections. Try another filter.</td></tr>')
+}
+function trace(s,rs){
+let d=decide(s,rs)
+return '<div class="box stack"><div class="bar">'+verdict(d.action)+'<b>'+esc(d.name)+'</b></div><div class="mono">'+(s[1]==='in'?'Inbound':'Outbound')+' · '+s[3]+' · '+fmt(s[2])+' · port '+s[4]+'</div><p>New connection. '+(d.i>=0?'Rule '+(d.i+1)+' was the first match.':'No rule matched. The directional default applied.')+'</p></div><div class="stack"><h3>Evaluation trace</h3>'+rs.slice(0,d.i<0?rs.length:d.i+1).map((r,i)=>'<div class="bar"><span>'+ (i+1)+'. '+esc(r.name)+'</span><small class="'+(i===d.i?'green':'')+'">'+(i===d.i?'Matched':r.direction!==s[1]?'Different direction':r.protocol!==s[3]?'Different protocol':r.port!==s[4]?'Different port':'Different remote IP')+'</small></div>').join('')+'</div>'
+}
+const original=rules
+const suite=()=>samples.map(s=>({s,expected:decide(s,original).action})).concat(tests)
+const coverage=()=>new Set(suite().map(t=>decide(t.s).i).filter(i=>i>=0)).size
+const fails=()=>suite().filter(t=>decide(t.s).action!==t.expected).length
+function policy(c,t){
+t.innerHTML=btn('edit:-1',ic('plus')+'Add rule','primary')
+c.innerHTML='<div class="card top"><div class="bar toolbar"><div class="row"><h2>Workstation</h2>'+tag('v'+version)+'</div><span class="mut">First match wins · New connections</span></div>'+table(['Order','Rule','Direction','Remote IP','Service','Verdict',''],rules.map((r,i)=>'<tr><td class="mut">'+(i+1)+'</td><td>'+esc(r.name)+'</td><td>'+ic(r.direction)+' '+(r.direction==='in'?'Inbound':'Outbound')+'</td><td class="mono">'+(r.remote==='*'?'Any':fmt(r.remote))+'</td><td>'+r.protocol+' / '+r.port+'</td><td>'+verdict(r.action)+'</td><td>'+btn('edit:'+i,'Edit')+'</td></tr>').join(''))+'</div><p class="top">Defaults · Drop inbound &nbsp; / &nbsp; Allow outbound</p><p class="top">This prototype evaluates TCP and UDP examples using exact remote IPs or * for any address.</p>'
+}
+function select(k,title,values,val){return '<label>'+title+'<select id="'+k+'">'+values.map(v=>'<option '+(val===v?'selected':'')+'>'+v+'</option>').join('')+'</select></label>'}
+const ip=s=>typeof s==='string'&&s.split('.').length===4&&s.split('.').every(x=>/^(0|[1-9]\d{0,2})$/.test(x)&&+x<256)
+function fields(d,rule){return '<div class="fields">'+(rule?'<label class="wide">Rule name<input id="name" maxlength="60" value="'+esc(d.name)+'"></label>':'')+select('direction','Direction',['in','out'],d.direction)+select('protocol','Protocol',['TCP','UDP'],d.protocol)+'<label>Remote IPv4'+(rule?' or *':'')+'<input id="remote" value="'+esc(d.remote)+'"></label><label>Destination port<input id="port" type="number" value="'+d.port+'"></label>'+(rule?select('action','Action',['allow','drop','reject'],d.action):'')+'</div>'}
+function readFields(){let d={};for(let k of ['name','direction','protocol','remote','port','action'])if($('#'+k))d[k]=k==='port'?+$('#port').value:$('#'+k).value.trim();return d}
+function valid(d,rule){return d&&['in','out'].includes(d.direction)&&['TCP','UDP'].includes(d.protocol)&&Number.isInteger(d.port)&&d.port>=1&&d.port<=65535&&(ip(d.remote)||rule&&d.remote==='*')&&(!rule||typeof d.name==='string'&&d.name.trim()&&d.name.length<=60&&['allow','drop','reject'].includes(d.action)&&Object.keys(d).length===6)}
+function editor(json=false){
+pop(edited<0?'Add rule':'Edit rule',seg(['Visual','JSON'],json?'JSON':'Visual','tab')+(json?'<textarea aria-label="Rule JSON" id="json">'+esc(JSON.stringify(draft,null,2))+'</textarea>':fields(draft,true))+'<p id="err" class="red" role="alert"></p><div class="bar">'+btn('close','Cancel')+btn('preview','Preview changes '+ic('arrow'),'primary')+'</div>')
+}
+const candidate=()=>edited<0?[draft,...rules]:rules.map((r,i)=>i===edited?draft:r)
+const changed=rs=>suite().filter(t=>decide(t.s).action!==decide(t.s,rs).action)
+function preview(){
+let rs=candidate(),delta=changed(rs),bad=suite().filter(t=>decide(t.s,rs).action!==t.expected)
+pop('Review policy change','<div>'+tag('v'+version+' → v'+next)+'<p class="top">'+(edited<0?'Insert first':'Replace rule '+(edited+1))+' · '+esc(draft.name)+'</p></div><div class="box stack"><div class="bar">Changed verdicts <b>'+delta.length+'</b></div><div class="bar">Regression failures <b class="'+(bad.length?'red':'green')+'">'+bad.length+'</b></div>'+delta.map(({s})=>'<div class="bar">'+fmt(s[2])+':'+s[4]+' '+decide(s).action+' → '+decide(s,rs).action+'</div>').join('')+'</div><p>Preview uses '+suite().length+' sample cases. Confirm within 60 seconds after activation or the previous policy returns. All changes stay in this demo.</p><div class="bar">'+btn('back','Back')+btn('shadow','Run shadow test')+btn('activate','Activate temporarily','primary')+'</div>')
+}
+function pending(){
+let el=$('#pending')
+if(!base){el.innerHTML='';return}
+if(Date.now()>=end){restore('Confirmation expired');return}
+if(!$('#seconds'))el.innerHTML='<div class="bar"><span>Provisional v'+version+' · Rollback in <b id="seconds"></b></span><div class="row">'+btn('rollback','Roll back')+btn('confirm','Confirm policy','primary')+'</div></div>'
+$('#seconds').textContent=Math.ceil((end-Date.now())/1000)+'s'
+}
+function restore(reason){rules=base.rules;version=base.version;base=null;shadow=null;dlg.close();audit(reason+' · Restored v'+version);render();note('Restored v'+version)}
+function lab(c,t){
+t.innerHTML=btn('run',ic('play')+'Run regression tests','primary')
+c.innerHTML='<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr))"><section class="card pad stack"><h2>Simulate a connection</h2><p>Test a new connection against v'+version+'.</p>'+fields({direction:'in',protocol:'TCP',remote:'203.0.113.42',port:22})+btn('simulate','Explain verdict','primary')+'<p id="err" class="red"></p></section><section class="card pad stack"><h2>Rule coverage</h2><p>'+coverage()+' of '+rules.length+' rules exercised by '+suite().length+' tests</p>'+rules.map((r,i)=>'<div class="bar">'+esc(r.name)+(suite().some(t=>decide(t.s).i===i)?tag('Covered','green'):btn('cover:'+i,'Review test','link'))+'</div>').join('')+'</section></div><section class="card"><div class="bar toolbar"><h2>Traffic replay</h2>'+btn('replay','Replay recent connections')+'</div></section><div id="runs" class="top"></div>'
+if(run)results()
+}
+function results(){
+$('#runs').innerHTML='<div class="card"><div class="bar toolbar"><h2>Regression results</h2>'+tag(fails()+' failed',fails()?'red':'green')+'</div>'+table(['Remote','Service','Expected','Observed','Result'],suite().map(({s,expected})=>'<tr><td>'+fmt(s[2])+'</td><td>'+s[3]+' / '+s[4]+'</td><td>'+expected+'</td><td>'+decide(s).action+'</td><td>'+(expected===decide(s).action?tag('Pass','green'):tag('Fail','red'))+'</td></tr>').join(''))+'</div>'
+}
+
+const alerts=[['Python','Unusual destination count','47 destinations','4 destinations','Python contacted more remote addresses than usual during the last five minutes.'],['Firefox','Connection frequency','184 per minute','32 per minute','Connection volume rose above the learned baseline. A browser update or restored tabs could explain the change.']]
+function intel(c){c.innerHTML='<div class="card pad top stack"><div class="bar"><h2>Behavioral alerts</h2>'+tag('Alert only','gold')+'</div><p>Statistical baseline · No automatic blocks</p>'+alerts.map(([a,b,x,y],i)=>'<div class="bar divider"><div><h3>'+a+' · '+b+'</h3><p>'+x+' observed, typically '+y+'</p></div>'+btn('alert:'+i,'Inspect '+ic('right'))+'</div>').join('')+'</div><section class="card pad top stack"><h2>Model comparison</h2><small>Illustrative lab results · F1 score</small>'+[['Statistical baseline',81],['Isolation Forest',87]].map(([k,v])=>'<div><div class="bar">'+k+'<b>0.'+v+'</b></div><div class="track"><div style="width:'+v+'%"></div></div></div>').join('')+'</section>'}
+function settings(c){c.innerHTML='<div class="card pad top stack" style="max-width:660px"><h2>Local firewall</h2><p>Demo only. Refreshing this file resets the session. No system settings are changed.</p>'+select('mode','Operating mode',['Enforcing','Monitor'],mode)+select('retention','Traffic retention (days)',['1','7','14','30'],String(retention))+select('mask','Mask addresses in traffic views',['No','Yes'],mask?'Yes':'No')+btn('save','Save demo settings','primary')+'<div class="divider"><span class="mut">Coverage · IPv4 TCP, UDP fixtures only</span></div></div>'}
+let test
+document.addEventListener('click',e=>{
+let b=e.target.closest('[data-act]');if(!b)return
+let [a,x]=b.dataset.act.split(':'),i=+x
+if(a==='go'){if(x==='traffic')search='';if(x==='lab')run=true;go(x)}
+if(a==='menu')document.body.classList.toggle('open')
+if(a==='close')dlg.close()
+if(a==='refresh'){shift++;if(!paused)add(samples[shift%12],Date.now());render();note('Sample traffic refreshed')}
+if(a==='pause'){paused=!paused;render()}
+if(a==='filter'){filter=x;feed()}
+if(a==='event'){let ev=events.find(v=>v.id===i);if(!ev)return;test=ev.s;pop('Connection details','<div class="bar"><h3>'+ev.s[0]+' · '+time(ev.ms)+'</h3>'+tag('v'+ev.v+' · '+ev.m)+'</div>'+trace(ev.s,ev.rs)+'<p>Current policy v'+version+' would '+decide(ev.s).action+' this connection.</p>'+btn('retry','Open in simulator','primary'))}
+if(a==='retry'){dlg.close();let s=test;location.hash='lab';render();$('#direction').value=s[1];$('#protocol').value=s[3];$('#remote').value=s[2];$('#port').value=s[4]}
+if(a==='edit'){if(base)return note('Confirm or roll back the pending policy first.');edited=i;draft=i<0?{name:'Test rule',direction:'in',protocol:'TCP',remote:'203.0.113.42',port:22,action:'reject'}:{...rules[i]};editor()}
+if(a==='preview'||a==='tab'){
+let d;try{d=$('#json')?JSON.parse($('#json').value):readFields()}catch{$('#err').textContent='Invalid JSON. Check quotes and commas.';return}
+if(!valid(d,true)){$('#err').textContent='Check name, direction, protocol, IPv4 or *, integer port (1–65535) and action. Use only these six fields.';return}
+draft=d;if(a==='preview')preview();else editor(x==='JSON')
+}
+if(a==='back')editor()
+if(a==='shadow'){let rs=candidate();pop('Shadow comparison','<p>The active policy remains unchanged. Comparing the draft against the latest sample connections.</p>'+comparison(rs)+btn('previewAgain','Back to preview'))}
+if(a==='previewAgain')preview()
+if(a==='activate'){base={rules,version};rules=candidate();version=next++;end=Date.now()+60000;audit('Provisional activation v'+version);dlg.close();render()}
+if(a==='confirm'&&base){if(Date.now()>=end)return restore('Confirmation expired');base=null;audit('Confirmed v'+version);render();note('Policy confirmed')}
+if(a==='rollback'&&base)restore('Manual rollback')
+if(a==='run'){run=true;results();$('#runs').scrollIntoView({block:'nearest'});note(suite().length+' tests run · '+fails()+' failed')}
+if(a==='replay')pop('Replay against v'+version,comparison(rules))
+if(a==='simulate'){let d=readFields();if(!valid(d,false)){$('#err').textContent='Enter a valid IPv4 address and port from 1 to 65535.';return}test=['Simulator',d.direction,d.remote,d.protocol,d.port];pop('Simulated decision',trace(test,rules)+btn('addtest','Save expected '+decide(test).action,'primary'))}
+if(a==='cover'){let r=rules[i];test=['Generated',r.direction,r.remote==='*'?'192.0.2.84':r.remote,r.protocol,r.port];pop('Suggested regression test',trace(test,rules)+(decide(test).i===i?btn('addtest','Approve test','primary'):'<p>An earlier rule matches this example. Adjust rule order or try another address in the simulator.</p>'))}
+if(a==='addtest'){if(!suite().some(t=>t.s.slice(1).join()===test.slice(1).join()&&t.expected===decide(test).action)){tests.push({s:test,expected:decide(test).action});audit('Approved regression test');note('Regression test saved')}else note('Already covered by the suite');dlg.close();render()}
+if(a==='alerts'){unread=0;go('intel')}
+if(a==='alert'){let [app,name,v,typ,why]=alerts[i];pop(app+' · '+name,'<p>'+why+'</p><div class="box stack"><div class="bar">Observed <b>'+v+'</b></div><div class="bar">Baseline <b>'+typ+'</b></div></div><p>Advisory only. No traffic has been blocked by this alert.</p>'+btn('related:'+i,'Inspect traffic','primary'))}
+if(a==='related'){search=alerts[i][0];filter='All';go('traffic')}
+if(a==='save'){mode=$('#mode').value;mask=$('#mask').value==='Yes';retention=+$('#retention').value;audit('Saved demo settings · '+mode+' · '+retention+' days');render();note('Demo settings saved')}
+if(a==='export'){let link=document.createElement('a');link.href=URL.createObjectURL(new Blob([JSON.stringify(logs.map(([time,actor,event])=>({time,actor,event})),null,2)],{type:'application/json'}));link.download='bastion-demo-audit.json';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000)}
+})
+function comparison(rs){return table(['Remote','Seen','Proposed'],events.slice(0,12).map(e=>'<tr><td>'+fmt(e.s[2])+'</td><td>'+e.action+'</td><td class="'+(e.action===decide(e.s,rs).action?'mut':'gold')+'">'+decide(e.s,rs).action+'</td></tr>').join(''))}
+document.addEventListener('keydown',e=>{if(e.key==='Escape')document.body.classList.remove('open');if(e.key==='Enter'&&e.target.matches('tr[data-act]'))e.target.click()})
+$('nav').onclick=()=>document.body.classList.remove('open')
+window.onhashchange=()=>{dlg.close();document.body.classList.remove('open');window.scrollTo(0,0);render()}
+setInterval(pending,500)
+setInterval(()=>{if(!paused&&!dlg.open&&document.visibilityState==='visible'&&!document.activeElement.matches('tr')){add(samples[serial%12],Date.now());rows()}},6000)
+render()
+</script></body></html>

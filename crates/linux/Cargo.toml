@@ -1,0 +1,17 @@
+[package]
+name = "bastion-linux"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+[lints]
+workspace = true
+[dependencies]
+bastion-core.workspace = true
+bastion-engine.workspace = true
+anyhow.workspace = true
+serde_json.workspace = true
+[target.'cfg(target_os = "linux")'.dependencies]
+sha2 = "0.10"
+nfq = "0.2.6"
+signal-hook = "0.3"
+nix = { version = "0.30", features = ["net","poll","user"] }

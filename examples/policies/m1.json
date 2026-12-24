@@ -1,0 +1,16 @@
+{
+ "schema_version": 1,
+ "name": "Bastion M1 lab",
+ "defaults": {"inbound":"drop","outbound":"allow","unsupported":"drop"},
+ "address_groups":{"trusted":["10.10.1.2"]},
+ "port_groups":{"echo":[18080]},
+ "rules":[
+  {"id":"deny-established-18081","protocol":"tcp","direction":"outbound","source":{"ports":[18081]},"state":"established","action":"drop"},
+  {"id":"trusted-tcp","protocol":"tcp","direction":"inbound","source":{"address_group":"trusted"},"destination":{"port_group":"echo"},"action":"allow"},
+  {"id":"state-test","protocol":"tcp","direction":"inbound","destination":{"ports":[18081]},"action":"allow"},
+  {"id":"trusted-udp","protocol":"udp","direction":"inbound","source":{"address_group":"trusted"},"destination":{"port_group":"echo"},"action":"allow"},
+  {"id":"trusted-ping","protocol":"icmp","direction":"inbound","source":{"address_group":"trusted"},"icmp_type":8,"action":"allow"},
+  {"id":"deny-general-return","protocol":"tcp","direction":"outbound","source":{"ports":[18080]},"action":"drop"}
+ ],
+ "assertions":[]
+}

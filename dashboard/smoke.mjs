@@ -1,0 +1,42 @@
+import {chromium} from '@playwright/test';
+import fs from 'node:fs';
+const root=process.env.LOCALAPPDATA+'/ms-playwright';
+const executablePath=process.platform==='win32'?root+'/'+fs.readdirSync(root).find(name=>name.startsWith('chromium-'))+'/chrome-win64/chrome.exe':undefined;
+const browser=await chromium.launch({executablePath});
+try{
+ const page=await browser.newPage();
+ page.setDefaultTimeout(8000);
+ page.on('pageerror',e=>console.error(e));
+ await page.goto(process.argv[2]);
+ const click=name=>page.getByRole('button',{name,exact:true}).click();
+ await page.locator('input[type=password]').fill('disposable-rehearsal');
+ await click('Sign in');
+ await click('Intelligence');await page.getByText('Trusted profiles').waitFor();await click('Policies');
+ const editor=page.getByLabel('Policy JSON');
+ const initial=await editor.inputValue();
+ await editor.fill('');
+ await page.waitForTimeout(1800);
+ if(await editor.inputValue()!=='') throw Error('Polling replaced an unsaved draft');
+ await editor.fill(initial);
+ await page.getByLabel('inbound').selectOption('allow');
+ let release;
+ const hold=new Promise(resolve=>{release=resolve});
+ await page.route('**/api/v1',async route=>{
+   if(route.request().postDataJSON().op==='preview') await hold;
+   await route.continue();
+ });
+ await click('Save and preview');
+ await editor.fill(initial);
+ release();
+ await page.getByRole('button',{name:'Save and preview'}).and(page.locator(':enabled')).waitFor();
+ if(await page.getByText('Approve and activate').count()) throw Error('Stale preview');
+ await page.unroute('**/api/v1');
+ await page.getByLabel('inbound').selectOption('allow');
+ await click('Save and preview');
+ await click('Approve and activate');
+ await click('Roll back');
+ await click('Audit');
+ await page.locator('summary').filter({hasText:'rollback'}).first().waitFor();
+ await click('Sign out');
+ await page.getByText('Sign in to Bastion').waitFor();
+}finally{await browser.close()}

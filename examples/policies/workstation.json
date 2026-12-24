@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "name": "Workstation",
+  "defaults": { "inbound": "drop", "outbound": "allow" },
+  "rules": [],
+  "assertions": [
+    {
+      "id": "drop-unsolicited-ssh",
+      "direction": "inbound",
+      "protocol": "tcp",
+      "state": "new",
+      "destination": { "ports": [22] },
+      "expected": "drop"
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "mode": "monitor",
+  "dashboard": { "enabled": true, "host": "127.0.0.1", "port": 8080 },
+  "storage": { "retention_days": 7, "max_traffic_storage_mb": 500 },
+  "connection_tracking": { "max_connections": 65536 },
+  "activation": { "confirmation_timeout_seconds": 60 },
+  "updates": { "check_enabled": false }
+}

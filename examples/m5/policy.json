@@ -1,0 +1,26 @@
+{
+  "name": "M5",
+  "schema_version": 1,
+  "defaults": {
+    "inbound": "drop",
+    "outbound": "allow"
+  },
+  "application_groups": {
+    "clients": [
+      {
+        "path": "/usr/bin/client",
+        "uid": 1000,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ]
+  },
+  "rules": [
+    {
+      "id": "client",
+      "protocol": "udp",
+      "direction": "outbound",
+      "action": "allow",
+      "application_group": "clients"
+    }
+  ]
+}

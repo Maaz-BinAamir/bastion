@@ -1,0 +1,12 @@
+/target*/
+/.cargo/config.toml
+/.bastion/
+*.sock
+*.log
+__pycache__/
+.venv/
+.vscode/
+.idea/
+.env
+/dashboard/node_modules/
+/dashboard/.svelte-kit/

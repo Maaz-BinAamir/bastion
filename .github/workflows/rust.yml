@@ -1,0 +1,27 @@
+name: Rust checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup component add clippy rustfmt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci && npm run build
+        working-directory: dashboard
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
+      - run: cargo build --locked --release
+      - run: python3 examples/m4/demo.py target/release/bastion
+      - run: npx playwright install --with-deps chromium
+        working-directory: dashboard
+      - run: python3 examples/m4/demo.py target/release/bastion --browser
+      - run: cargo doc --locked --workspace --no-deps
+      - run: python3 evaluation/run.py target/release/bastion target/report
+      - run: bash packaging/build.sh target/release/bastion target/dist
+      - run: python3 packaging/lifecycle.py target/dist

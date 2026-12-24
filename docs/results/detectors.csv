@@ -1,0 +1,5 @@
+dataset,model,train,tune,test,f1,false_positive_rate,fn,fp,model_bytes,ns_per_observation,precision,recall,threshold,tn,tp,window_seconds
+schedule,statistical,24,8,8,1.0,0.0,0,0,16,12.125,1.0,1.0,3.0,6,2,1
+schedule,isolation_forest,24,8,8,0.4,1.0,0,6,7680,558.0,0.25,1.0,0.5,0,2,1
+noisy,statistical,300,100,100,0.8571428571428571,0.0,2,0,16,5.83,1.0,0.75,2.0,92,6,1
+noisy,isolation_forest,300,100,100,0.5185185185185185,0.13043478260869565,1,12,32256,2432.72,0.3684210526315789,0.875,0.55,80,7,1

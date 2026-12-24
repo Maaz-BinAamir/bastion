@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "name": "review-v2",
+  "defaults": {
+    "inbound": "drop",
+    "outbound": "allow"
+  },
+  "rules": [
+    {
+      "id": "wide",
+      "direction": "inbound",
+      "protocol": "tcp",
+      "destination": {
+        "ports": [
+          [
+            20,
+            30
+          ]
+        ]
+      },
+      "action": "allow",
+      "acton": "drop"
+    }
+  ],
+  "assertions": [
+    {
+      "id": "no-ssh",
+      "protocol": "tcp",
+      "direction": "inbound",
+      "state": "new",
+      "destination": {
+        "ports": [
+          22
+        ]
+      },
+      "expected": "drop"
+    }
+  ]
+}

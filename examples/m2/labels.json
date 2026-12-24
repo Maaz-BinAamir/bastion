@@ -1,0 +1,30 @@
+{
+  "shadowing": [
+    "hidden"
+  ],
+  "redundancy": [
+    "overlap"
+  ],
+  "partial_overlap": [
+    [
+      "wide",
+      "overlap"
+    ]
+  ],
+  "opposing_actions": [
+    [
+      "wide",
+      "overlap"
+    ]
+  ],
+  "excessive_access": [
+    "no-ssh"
+  ],
+  "regression": [
+    "closed-25"
+  ],
+  "unused": [
+    "hidden",
+    "standby"
+  ]
+}

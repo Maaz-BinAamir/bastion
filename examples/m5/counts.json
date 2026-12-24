@@ -1,0 +1,202 @@
+[
+  {
+    "at": 0,
+    "packets": 1,
+    "anomaly": false
+  },
+  {
+    "at": 1,
+    "packets": 2,
+    "anomaly": false
+  },
+  {
+    "at": 2,
+    "packets": 3,
+    "anomaly": false
+  },
+  {
+    "at": 3,
+    "packets": 1,
+    "anomaly": false
+  },
+  {
+    "at": 4,
+    "packets": 2,
+    "anomaly": false
+  },
+  {
+    "at": 5,
+    "packets": 3,
+    "anomaly": false
+  },
+  {
+    "at": 6,
+    "packets": 1,
+    "anomaly": false
+  },
+  {
+    "at": 7,
+    "packets": 2,
+    "anomaly": false
+  },
+  {
+    "at": 8,
+    "packets": 3,
+    "anomaly": false
+  },
+  {
+    "at": 9,
+    "packets": 1,
+    "anomaly": false
+  },
+  {
+    "at": 10,
+    "packets": 2,
+    "anomaly": false
+  },
+  {
+    "at": 11,
+    "packets": 3,
+    "anomaly": false
+  },
+  {
+    "at": 12,
+    "packets": 1,
+    "anomaly": false
+  },
+  {
+    "at": 13,
+    "packets": 2,
+    "anomaly": false
+  },
+  {
+    "at": 14,
+    "packets": 3,
+    "anomaly": false
+  },
+  {
+    "at": 15,
+    "packets": 1,
+    "anomaly": false
+  },
+  {
+    "at": 16,
+    "packets": 2,
+    "anomaly": false
+  },
+  {
+    "at": 17,
+    "packets": 3,
+    "anomaly": false
+  },
+  {
+    "at": 18,
+    "packets": 1,
+    "anomaly": false
+  },
+  {
+    "at": 19,
+    "packets": 2,
+    "anomaly": false
+  },
+  {
+    "at": 20,
+    "packets": 3,
+    "anomaly": false
+  },
+  {
+    "at": 21,
+    "packets": 1,
+    "anomaly": false
+  },
+  {
+    "at": 22,
+    "packets": 2,
+    "anomaly": false
+  },
+  {
+    "at": 23,
+    "packets": 3,
+    "anomaly": false
+  },
+  {
+    "at": 24,
+    "packets": 1,
+    "anomaly": false
+  },
+  {
+    "at": 25,
+    "packets": 2,
+    "anomaly": false
+  },
+  {
+    "at": 26,
+    "packets": 3,
+    "anomaly": false
+  },
+  {
+    "at": 27,
+    "packets": 10,
+    "anomaly": true
+  },
+  {
+    "at": 28,
+    "packets": 2,
+    "anomaly": false
+  },
+  {
+    "at": 29,
+    "packets": 3,
+    "anomaly": false
+  },
+  {
+    "at": 30,
+    "packets": 10,
+    "anomaly": true
+  },
+  {
+    "at": 31,
+    "packets": 2,
+    "anomaly": false
+  },
+  {
+    "at": 32,
+    "packets": 3,
+    "anomaly": false
+  },
+  {
+    "at": 33,
+    "packets": 10,
+    "anomaly": true
+  },
+  {
+    "at": 34,
+    "packets": 2,
+    "anomaly": false
+  },
+  {
+    "at": 35,
+    "packets": 3,
+    "anomaly": false
+  },
+  {
+    "at": 36,
+    "packets": 1,
+    "anomaly": false
+  },
+  {
+    "at": 37,
+    "packets": 2,
+    "anomaly": false
+  },
+  {
+    "at": 38,
+    "packets": 10,
+    "anomaly": true
+  },
+  {
+    "at": 39,
+    "packets": 1,
+    "anomaly": false
+  }
+]

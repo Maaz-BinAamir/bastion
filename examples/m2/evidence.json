@@ -1,0 +1,102 @@
+{
+  "history": {
+    "policy": {
+      "schema_version": 1,
+      "name": "review-v2",
+      "defaults": {
+        "inbound": "drop",
+        "outbound": "allow"
+      },
+      "rules": [
+        {
+          "id": "wide",
+          "direction": "inbound",
+          "protocol": "tcp",
+          "destination": {
+            "ports": [
+              [
+                20,
+                30
+              ]
+            ]
+          },
+          "action": "allow"
+        },
+        {
+          "id": "hidden",
+          "direction": "inbound",
+          "protocol": "tcp",
+          "destination": {
+            "ports": [
+              22
+            ]
+          },
+          "action": "allow"
+        },
+        {
+          "id": "overlap",
+          "direction": "inbound",
+          "protocol": "tcp",
+          "destination": {
+            "ports": [
+              [
+                28,
+                40
+              ]
+            ]
+          },
+          "action": "drop"
+        },
+        {
+          "id": "standby",
+          "direction": "inbound",
+          "protocol": "tcp",
+          "destination": {
+            "ports": [
+              443
+            ]
+          },
+          "action": "allow"
+        }
+      ],
+      "assertions": [
+        {
+          "id": "no-ssh",
+          "protocol": "tcp",
+          "direction": "inbound",
+          "state": "new",
+          "destination": {
+            "ports": [
+              22
+            ]
+          },
+          "expected": "drop"
+        }
+      ]
+    },
+    "start": 100,
+    "end": 200,
+    "complete": true,
+    "hits": {
+      "wide": 8,
+      "hidden": 0,
+      "overlap": 1,
+      "standby": 0
+    }
+  },
+  "approved": [
+    {
+      "id": "closed-25",
+      "expected": "drop",
+      "src": "192.0.2.1",
+      "dst": "192.0.2.2",
+      "sport": 31000,
+      "dport": 25,
+      "direction": "inbound",
+      "protocol": "tcp",
+      "interface": "eth0",
+      "state": "new",
+      "reply": false
+    }
+  ]
+}

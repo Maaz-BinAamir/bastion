@@ -1,0 +1,41 @@
+{
+  "name": "later",
+  "schema_version": 1,
+  "defaults": {
+    "inbound": "drop",
+    "outbound": "allow"
+  },
+  "rules": [
+    {
+      "direction": "inbound",
+      "protocol": "tcp",
+      "destination": {
+        "ports": [
+          [
+            8000,
+            8009
+          ]
+        ]
+      },
+      "id": "service",
+      "action": "allow"
+    }
+  ],
+  "assertions": [
+    {
+      "direction": "inbound",
+      "protocol": "tcp",
+      "destination": {
+        "ports": [
+          [
+            8000,
+            8009
+          ]
+        ]
+      },
+      "id": "service-new",
+      "state": "new",
+      "expected": "allow"
+    }
+  ]
+}

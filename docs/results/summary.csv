@@ -1,0 +1,5 @@
+method,detected,missed,inconclusive,clean,false_positive,regressions,regression_rate
+static,4,6,1,2,0,9,0.222
+replay,3,8,0,2,0,9,0.333
+generated,9,2,0,2,0,9,1.0
+combined,11,0,0,2,0,9,1.0
