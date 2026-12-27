@@ -170,10 +170,7 @@ impl Service {
         let db =
             Connection::open_with_flags(&self.db, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         db.busy_timeout(Duration::from_millis(200))?;
-        ensure!(
-            db.query_row("PRAGMA user_version", [], |r| r.get::<_, i32>(0))? == 1,
-            "storage schema unavailable"
-        );
+        protections::migrate(&db)?;
         // Never let review initialize an empty suite over lost approvals.
         db.prepare("SELECT input,id,expected,approved_at FROM approved LIMIT 0")?;
         db.prepare("SELECT id,input,review FROM suggestions LIMIT 0")?;
@@ -282,8 +279,9 @@ impl Service {
         Ok(())
     }
     fn preview(&self, db: &Connection, s: &V, raw: &V) -> Result<V> {
-        let old = parse(&s["active"])?;
-        let p = parse(raw)?;
+        let (revision, items) = protections::registry(db)?;
+        let old = protections::checked(&s["active"], &items)?;
+        let p = protections::checked(raw, &items)?;
         let report = analysis::inspect(&p, Some(&old), &Default::default());
         let tests = suite::review(&p, Some(&old), Default::default(), &self.db, true)?;
         let risk = risks(
@@ -292,30 +290,13 @@ impl Service {
             report["assertions"]["status"] == "failed",
             self.settings.dashboard.as_ref().map_or(0, |d| d.port),
         )?;
-        let events = rows(
-            db,
-            "SELECT body FROM traffic ORDER BY rowid DESC LIMIT 100 OFFSET ?",
-            0,
-        )?;
-        let mut affected = vec![];
-        let mut evaluated = 0;
-        for e in events.as_array().context("invalid history")? {
-            let evidence = &e["evidence"];
-            if evidence.is_null() {
-                continue;
-            }
-            let input = evidence["input"].to_string();
-            let f: Facts = serde_json::from_str(&input)?;
-            let reply = evidence["reply"] == true;
-            let before = old.resolve(&f, reply, None);
-            let after = p.resolve(&f, reply, None);
-            evaluated += 1;
-            if before.action != after.action {
-                affected.push(json!({"input":f,"reply":reply,"before":before,"after":after}));
-            }
+        let current = protections::assess(&old, &items);
+        let mut services = bastion_core::protection::results(&items, &report);
+        for (service, before) in services.iter_mut().zip(current) {
+            service["before"] = before["status"].clone();
         }
         Ok(
-            json!({"epoch":s["epoch"],"base":old.version,"version":p.version,"policy":raw,"risks":risk,"analysis":report,"tests":tests,"next_expiry":[p.next_expiry(),old.next_expiry()],"tracked":s["tracked"],"sample":{"evaluated":evaluated,"affected":affected},"history":"Latest 100 observations at recorded state. Inconclusive for unseen traffic and missing continuations."}),
+            json!({"epoch":s["epoch"],"base":old.version,"version":p.version,"policy":raw,"risks":risk,"analysis":report,"tests":tests,"next_expiry":[p.next_expiry(),old.next_expiry()],"tracked":s["tracked"],"services":services,"revision":revision,"expiry":protections::expiry(raw,&items)?,"history":"Recorded states only. Unseen traffic and missing continuations remain uncertain."}),
         )
     }
     pub fn handle(&mut self, actor: &str, q: &V) -> Result<V> {
@@ -338,7 +319,36 @@ impl Service {
         };
         let offset = q["offset"].as_u64().unwrap_or(0);
         match op {
-            "status" => Ok(s),
+            "status" => {
+                s["revision"] = json!(protections::registry(&db)?.0);
+                Ok(s)
+            }
+            "protections" => protections::current(&db, &s),
+            "save_protection" | "delete_protection" => {
+                let event = protections::change(&db, q)?;
+                let items = serde_json::from_value::<Vec<bastion_core::protection::Protection>>(
+                    event["protections"].clone(),
+                )?;
+                protections::checked(&s["active"], &items)?;
+                self.audit(&db, &mut s, actor, event)?;
+                protections::current(&db, &s)
+            }
+            "investigate" => investigation::investigate(&db, &q["alert"]),
+            "responses" => rows(
+                &db,
+                "SELECT json_set(body,
+                    '$.outcome', coalesce((
+                        SELECT json_extract(a.body,'$.event.state.outcome')
+                        FROM audit a WHERE json_extract(a.body,'$.event.state.id')=reviews.id
+                        ORDER BY json_extract(a.body,'$.event.state.outcome')='pending', seq ASC LIMIT 1
+                    ),'reviewed'),
+                    '$.activation',json((
+                        SELECT json_extract(a.body,'$.event') FROM audit a
+                        WHERE json_extract(a.body,'$.event.intent')='activate'
+                        AND json_extract(a.body,'$.event.id')=reviews.id LIMIT 1
+                    ))) FROM reviews ORDER BY rowid DESC LIMIT 20 OFFSET ?",
+                offset,
+            ),
             "audit" => Ok(
                 json!({"verified":s["verified"],"checkpoint":s["checkpoint"],"records":rows(&db,"SELECT body FROM audit ORDER BY seq DESC LIMIT 50 OFFSET ?",offset)?}),
             ),
@@ -375,6 +385,10 @@ impl Service {
                 "SELECT body FROM traffic ORDER BY rowid DESC LIMIT 100 OFFSET ?",
                 offset,
             ),
+            "snapshot" => {
+                let body:String=db.query_row("SELECT body FROM versions WHERE version=?",[field(q,"version")?],|row|row.get(0)).context("Unknown snapshot")?;
+                Ok(serde_json::from_str(&body)?)
+            }
             "versions" => rows(
                 &db,
                 "SELECT body FROM versions ORDER BY rowid DESC LIMIT 20 OFFSET ?",
@@ -401,7 +415,8 @@ impl Service {
                 )
             }
             "suggest" => {
-                let p = parse(&q["policy"])?;
+                let (_, items) = protections::registry(&db)?;
+                let p = protections::checked(&q["policy"], &items)?;
                 let mut v = suite::review(
                     &p,
                     Some(&parse(&s["active"])?),
@@ -437,17 +452,33 @@ impl Service {
                 ensure!(q["base"] == s["version"], "stale base");
                 let mut v = self.preview(&db, &s, &q["policy"])?;
                 let id = token();
-                db.execute(
+                v["sample"] =
+                    investigation::impact(&db, &parse(&s["active"])?, &parse(&q["policy"])?, q)?;
+                v["sample"]["lost"] = s["lost"].clone();
+                v["sample"]["overruns"] = s["overruns"].clone();
+                let mut summary = v["sample"].clone();
+                summary
+                    .as_object_mut()
+                    .context("Invalid impact summary")?
+                    .remove("affected");
+                let review = json!({"id":id,"actor":actor,"at":now(),"base":s["version"],"version":v["version"],"revision":v["revision"],"services":v["services"],"sample":summary,"regressions":v["tests"]["regressions"]});
+                let tx=db.unchecked_transaction()?;
+                tx.execute(
+                    "INSERT INTO reviews VALUES(?,?)",
+                    params![id, review.to_string()],
+                )?;
+                tx.execute(
                     "INSERT INTO previews VALUES(?,?)",
                     params![id, v.to_string()],
                 )?;
                 for raw in [&s["active"], &q["policy"]] {
                     let doc = json!({"version":hash(raw),"policy":raw,"parent":s["version"],"actor":actor,"at":now()});
-                    db.execute(
+                    tx.execute(
                         "INSERT OR IGNORE INTO versions VALUES(?,?)",
                         params![hash(raw), doc.to_string()],
                     )?;
                 }
+                tx.commit()?;
                 v["id"] = json!(id);
                 Ok(v)
             }
@@ -472,6 +503,7 @@ impl Service {
                 ensure!(
                     v["tests"]["regressions"] == 0
                         && v["tests"]["coverage"]["grid_complete"] == true
+                        && v["analysis"]["complete_grid"] == true
                         && v["analysis"]["assertions"]["status"] != "inconclusive",
                     "regression or incomplete analysis"
                 );
@@ -494,7 +526,15 @@ impl Service {
                     s["settings"]["seconds"].as_u64().context("timeout")?
                 };
                 let preserve = q["preserve"] == true && v["next_expiry"] == json!([null, null]);
-                let event = json!({"intent":op,"id":id,"base":v["base"],"version":v["version"],"risks":v["risks"],"reason":reason,"seconds":seconds,"preserve":preserve});
+                let (_, items) = protections::registry(&db)?;
+                let conflicts: Vec<_> = v["services"]
+                    .as_array()
+                    .context("Invalid services")?
+                    .iter()
+                    .filter(|x| x["status"] == "Conflict")
+                    .map(|x| &x["service"]["id"])
+                    .collect();
+                let event = json!({"intent":op,"id":id,"revision":v["revision"],"requirements":items,"conflicts":conflicts,"base":v["base"],"version":v["version"],"risks":v["risks"],"reason":reason,"seconds":seconds,"preserve":preserve});
                 self.audit(&db, &mut s, actor, event)?;
                 ensure!(
                     db.execute("DELETE FROM previews WHERE id=?", [id])? == 1,

@@ -1,5 +1,78 @@
 <script>
   import "./dashboard.css";
+  import ProtectedServices from "../lib/ProtectedServices.svelte";
+  import ServiceResults from "../lib/ServiceResults.svelte";
+  import Investigation from "../lib/Investigation.svelte";
+  import RuleDraft from "../lib/RuleDraft.svelte";
+  import Impact from "../lib/Impact.svelte";
+  let registry = $state(),
+    inspection = $state(),
+    origin = $state(),
+    response = $state(),
+    responseId = $state(),
+    interval = $state(900),
+    since = $state(""),
+    until = $state("");
+  function selectTarget(selection) {
+    if (
+      draft !== pretty(status.active) &&
+      !confirm(
+        "Replace your current draft with a response based on the active policy?",
+      )
+    )
+      return;
+    reset(status.active);
+    origin = selection;
+    interval = 0;
+    const local = (second) => {
+      const d = new Date(second * 1000);
+      return new Date(d.getTime() - d.getTimezoneOffset() * 60000)
+        .toISOString()
+        .slice(0, 19);
+    };
+    since = local(selection.alert.at - 60);
+    until = local(
+      Math.min(selection.alert.at + 60, Math.floor(Date.now() / 1000)),
+    );
+    responseId = "response-" + Date.now();
+    updateRule({
+      ...selection.target,
+      action: "drop",
+      minutes: 60,
+      first: true,
+    });
+    openPage("Policies");
+  }
+  function updateRule(fields) {
+    response = fields;
+    if (!doc?.rules) return;
+    const { remote, port, protocol, direction, action, minutes, first } =
+      fields;
+    const rule = {
+      id: responseId,
+      name: "Alert response",
+      direction,
+      protocol,
+      action,
+    };
+    if (port !== null) rule.destination = { ports: [port] };
+    if (remote !== "any") {
+      const side = direction === "inbound" ? "source" : "destination";
+      rule[side] = { ...rule[side], addresses: [remote] };
+    }
+    if (minutes) rule.expires_at = Math.floor(Date.now() / 1000) + minutes * 60;
+    const others = doc.rules.filter((r) => r.id !== responseId);
+    edit({ ...doc, rules: first ? [rule, ...others] : [...others, rule] });
+  }
+  function windowArgs() {
+    const end = interval
+      ? Math.floor(Date.now() / 1000)
+      : Date.parse(until) / 1000;
+    const start = interval ? end - interval : Date.parse(since) / 1000;
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start > end)
+      throw Error("Choose a valid start and end");
+    return { start, end, origin };
+  }
   import { onMount } from "svelte";
   let start = $state(),
     end = $state(),
@@ -34,7 +107,7 @@
     }
   });
   function display(v) {
-    let t = pretty(v) ?? "";
+    let t = typeof v === "string" ? v : (pretty(v) ?? "");
     return mask ? t.replace(/\b(\d+\.\d+)\.\d+\.\d+\b/g, "$1.x.x") : t;
   }
   async function send(op, args = {}) {
@@ -67,6 +140,8 @@
     preview = null;
   }
   function reset(v) {
+    origin = null;
+    response = null;
     edit(v);
     base = status.version;
     reason = "";
@@ -77,7 +152,25 @@
   async function refresh(request) {
     const current = await send("status");
     if (request !== revision) return;
+    const changed =
+      !registry ||
+      registry.revision !== current.revision ||
+      current.version !== status?.version ||
+      pretty(current.expired) !== pretty(status?.expired);
     status = current;
+    if (current.storage === "healthy" && changed) {
+      const next = await send("protections");
+      if (request !== revision) return;
+      registry = next;
+      if (
+        preview &&
+        (preview.revision !== next.revision ||
+          preview.base !== current.version ||
+          preview.epoch !== current.epoch ||
+          preview.next_expiry.some((t) => t && t <= time))
+      )
+        preview = null;
+    } else if (current.storage !== "healthy") registry = null;
     if (!base) reset(status.active);
     if (status.storage !== "healthy") recent = null;
     if (tab === "Overview" && status.storage === "healthy") {
@@ -104,14 +197,34 @@
         instant = false;
         reason = "";
         const reviewed = draft;
-        const report = await send(op, { policy: JSON.parse(reviewed), base });
-        if (reviewed === draft && report.base === base) preview = report;
+        const options = windowArgs();
+        const report = await send(op, {
+          policy: JSON.parse(reviewed),
+          base,
+          ...options,
+        });
+        if (
+          reviewed === draft &&
+          report.base === base &&
+          (interval
+            ? options.end - options.start === interval
+            : pretty(options) === pretty(windowArgs()))
+        )
+          preview = report;
       } else if (["activate", "confirm", "rollback"].includes(op)) {
         status = await send(op, args);
+        registry = null;
         reset(status.active);
         tab = "Overview";
         instant = false;
         keep = false;
+      } else if (op === "save_protection" || op === "delete_protection") {
+        registry = await send(op, args);
+        status.revision = registry.revision;
+        preview = null;
+        return true;
+      } else if (op === "investigate") {
+        inspection = await send(op, args);
       } else if (op === "approve") {
         await send(op, args);
         preview = null;
@@ -134,9 +247,11 @@
   const pages = [
     "Overview",
     "Traffic",
+    "Protected services",
     "Policies",
     "Testing lab",
     "Intelligence",
+    "Responses",
     "Versions",
     "Audit",
     "Settings",
@@ -146,6 +261,7 @@
       Intelligence: "intelligence",
       Traffic: "traffic",
       Versions: "versions",
+      Responses: "responses",
       Audit: "audit",
     }[tab],
   );
@@ -154,6 +270,7 @@
     filter = "all";
     tab = name;
     trace = null;
+    inspection = null;
     live = false;
     offset = 0;
     result = null;
@@ -192,6 +309,8 @@
   const icons = {
     Overview: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
     Traffic: "M2 12h5l3-9 4 18 3-9h5",
+    "Protected services": "M12 2 3 6v6q0 6 9 10 9-4 9-10V6z M8 12l3 3 5-6",
+    Responses: "M3 6h18M3 12h18M3 18h12",
     Policies: "M12 2 3 6v6q0 6 9 10 9-4 9-10V6z M8 12l3 3 5-6",
     "Testing lab": "M9 3h6 M10 3v6L4 19q-1 2 2 2h12q3 0 2-2L14 9V3 M7 14h10",
     Intelligence:
@@ -246,7 +365,8 @@
       ? result?.records?.length === 50
       : list === "intelligence"
         ? result?.alerts?.length === 50
-        : result?.length === (list === "versions" ? 20 : 100),
+        : result?.length ===
+          (["versions", "responses"].includes(list) ? 20 : 100),
   );
   const settingsNames = {
     seconds: "Confirmation timeout",
@@ -266,6 +386,16 @@
     (events ?? []).filter(
       (e) => filter === "all" || e.decision.action === filter,
     ),
+  );
+  const trafficRows = $derived(
+    filtered
+      .slice(0, tab === "Overview" ? 5 : 100)
+      .map((event) => ({
+        event,
+        f: event.evidence?.input,
+        path: event.identity?.application?.path ?? "Unknown",
+        d: event.decision,
+      })),
   );
   let bins = $derived.by(() => {
     const rows = recent ?? [];
@@ -427,10 +557,7 @@
                 Verdict
               </span><span>Matched rule</span>
             </div>
-            {#each filtered.slice(0, tab === "Overview" ? 5 : 100) as event, i (event.at + "-" + event.seq + "-" + i)}
-              {@const f = event.evidence?.input}
-              {@const path = event.identity?.application?.path ?? "Unknown"}
-              {@const d = event.decision}
+            {#each trafficRows as { event, f, path, d }, i (event.at + "-" + event.seq + "-" + i)}
               <details>
                 <summary class="record">
                   <span>{clock(event.at)}</span><b title={path}>
@@ -654,6 +781,24 @@
             {#each [["Tracked", status.tracked], ["Lost events", status.lost], ["Unwritten", status.unwritten], ["Overruns", status.overruns], ["Storage", status.storage === "healthy" ? "Healthy" : "Degraded"]] as item (item[0])}
               <div>{item[0]}<b>{item[1] ?? "—"}</b></div>{/each}
           </section>
+          {#if registry}<section>
+              <div class="heading">
+                <h2>Protected services</h2>
+                <button onclick={() => openPage("Protected services")}>
+                  Manage protections
+                </button>
+              </div>
+              <p>
+                {registry.results.filter((r) => r.status === "Passing").length} of
+                {registry.results.length} passing · revision {registry.revision}
+              </p>
+              <ServiceResults
+                rows={registry.results.filter((r) => r.status !== "Passing")}
+                expiry={registry.expiry}
+                {display}
+                compact
+              />
+            </section>{/if}
           {@render traffic()}
           <details>
             <summary>Policy details · {status.outcome}</summary>
@@ -662,7 +807,21 @@
             <p>Last confirmed</p>
             <code>{status.confirmed}</code>
           </details>
+        {:else if tab === "Protected services"}
+          {#if registry}<ProtectedServices
+              {registry}
+              save={run}
+              {display}
+              {busy}
+            />{/if}
         {:else if tab === "Policies"}
+          {#if origin}<RuleDraft
+              {origin}
+              {response}
+              update={updateRule}
+              cancel={() => reset(status.active)}
+              ready={!!doc?.rules}
+            />{/if}
           <section>
             <div class="heading">
               <h2>Policy draft</h2>
@@ -712,13 +871,44 @@
                     </small>{/if}
                 </div>{/each}
             {/if}
-            <details open>
+            <details open={!origin}>
               <summary>Policy JSON</summary><textarea
                 aria-label="Policy JSON"
                 bind:value={draft}
                 oninput={() => (preview = null)}
                 spellcheck="false"></textarea>
             </details>
+            <div class="fields">
+              <label>
+                Impact window<select
+                  bind:value={interval}
+                  onchange={() => (preview = null)}
+                >
+                  <option value={300}>Last 5 minutes</option><option
+                    value={900}
+                  >
+                    Last 15 minutes
+                  </option><option value={3600}>Last hour</option><option
+                    value={86400}
+                  >
+                    Last 24 hours
+                  </option><option value={0}>Custom interval</option>
+                </select>
+              </label>
+              {#if !interval}<label>
+                  From<input
+                    type="datetime-local"
+                    bind:value={since}
+                    onchange={() => (preview = null)}
+                  />
+                </label><label>
+                  Until<input
+                    type="datetime-local"
+                    bind:value={until}
+                    onchange={() => (preview = null)}
+                  />
+                </label>{/if}
+            </div>
             <button
               class="primary"
               disabled={busy}
@@ -738,10 +928,25 @@
                 {preview.tests.regressions} regressions · Assertions {preview
                   .analysis.assertions.status} · {preview.history}
               </p>
-              <p>
-                Recent observations evaluated · {preview.sample.evaluated} &nbsp;
-                Changed verdicts · {preview.sample.affected.length}
-              </p>
+              {#each preview.tests.results.filter((t) => !t.pass) as failed (failed.id)}
+                <aside>
+                  Approved test {failed.id.slice(0, 10)} expected {failed.expected}.
+                  The draft returns {failed.actual.action} via {failed.actual
+                    .rule ?? failed.actual.reason}.
+                </aside>
+              {/each}
+              <ServiceResults
+                rows={preview.services}
+                expiry={preview.expiry}
+                {display}
+              />
+              <Impact sample={preview.sample} {display} />
+              {#if !preview.tests.results.length}<aside>
+                  No approved regression tests.
+                </aside>{/if}
+              {#if !preview.analysis.complete_grid || !preview.tests.coverage.grid_complete}<aside>
+                  Incomplete analysis. Simplify the policy before activation.
+                </aside>{/if}
               <details>
                 <summary>Findings, differences and test coverage</summary>
                 <pre>{display(preview)}</pre>
@@ -766,7 +971,11 @@
                 disabled={busy ||
                   !!status.pending ||
                   preview.base !== status.version ||
-                  preview.epoch !== status.epoch}
+                  preview.epoch !== status.epoch ||
+                  preview.revision !== status.revision ||
+                  !preview.analysis.complete_grid ||
+                  !preview.tests.coverage.grid_complete ||
+                  !!preview.tests.regressions}
                 onclick={() =>
                   run("activate", {
                     id: preview.id,
@@ -837,7 +1046,11 @@
                 onclick={() => {
                   live = false;
                   offset +=
-                    list === "traffic" ? 100 : list === "versions" ? 20 : 50;
+                    list === "traffic"
+                      ? 100
+                      : ["versions", "responses"].includes(list)
+                        ? 20
+                        : 50;
                   run(list, { offset });
                 }}
               >
@@ -853,6 +1066,23 @@
             </div>
           {:else}<section>
               <h2>Policy tests</h2>
+              {#if preview}<p>
+                  Draft review · {preview.tests.regressions} regressions
+                </p>
+                <ServiceResults
+                  rows={preview.services}
+                  expiry={preview.expiry}
+                  {display}
+                /><Impact sample={preview.sample} {display} />
+              {:else if registry}<p>
+                  Active requirements · Preview a draft in Policies to compare
+                  impact.
+                </p>
+                <ServiceResults
+                  rows={registry.results}
+                  expiry={registry.expiry}
+                  {display}
+                />{/if}
               <button
                 disabled={!doc}
                 onclick={() => {
@@ -892,7 +1122,61 @@
                 <pre>{display(trace)}</pre>
               </details>{/if}
             {@render traffic()}
+          {:else if tab === "Responses" && Array.isArray(result)}
+            {#each result as review (review.id)}
+              <section>
+                <div class="heading">
+                  <h2>
+                    {review.sample.origin
+                      ? display(review.sample.origin.alert.scope)
+                      : "Policy review"}
+                  </h2>
+                  <b>{review.outcome}</b>
+                </div>
+                <p>
+                  {date(review.at)} · {review.base.slice(0, 10)} → {review.version.slice(
+                    0,
+                    10,
+                  )} · protection revision {review.revision}
+                </p>
+                {#if review.activation?.reason}<aside>
+                    Override · {review.activation.reason}
+                  </aside>{/if}
+                <details>
+                  <summary>Review evidence and deployment</summary>
+                  <button
+                    onclick={async () => {
+                      try {
+                        const v = await send("snapshot", {
+                          version: review.version,
+                        });
+                        if (
+                          draft !== pretty(status.active) &&
+                          !confirm("Replace your current draft?")
+                        )
+                          return;
+                        reset(v.policy);
+                        openPage("Policies");
+                      } catch (e) {
+                        error = e.message;
+                      }
+                    }}
+                  >
+                    Load reviewed draft
+                  </button>
+                  <ServiceResults rows={review.services} {display} /><Impact
+                    sample={review.sample}
+                    {display}
+                  />
+                  <pre>{display(review)}</pre>
+                </details>
+              </section>{:else}<p>No reviews recorded.</p>{/each}
           {:else if tab === "Intelligence"}
+            {#if inspection}<Investigation
+                data={inspection}
+                {display}
+                select={selectTarget}
+              />{/if}
             <section>
               <h2>Recent alerts</h2>
               <p>Advisory only · packets per active second</p>
@@ -903,6 +1187,9 @@
                     expected
                     {alert.expected.toFixed(1)}
                   </summary>{alert.reason}
+                  <button onclick={() => run("investigate", { alert })}>
+                    Investigate
+                  </button>
                   <pre>{display(alert)}</pre>
                 </details>
               {:else}<p>No alerts on this page.</p>{/each}
@@ -989,7 +1276,16 @@
               {:else}<p>No records on this page.</p>{/each}
             </section>
           {:else if tab === "Versions" && Array.isArray(result)}
-            {#each result as item (item.version)}<section>
+            <section>
+              <h2>Compare snapshots</h2>
+              <p>
+                Load a version as a draft and select Save and preview to compare
+                firewall decisions against the active policy and current
+                protections.
+              </p>
+            </section>
+            {#each result as item (item.version)}
+              <section>
                 <div class="heading">
                   <h2>{item.policy.name}</h2>
                   <button
@@ -1039,6 +1335,11 @@
                       {@render badge(test.review.proposed)}
                     </span>
                   </summary>
+                  {#each registry?.results ?? [] as row (row.service.id)}
+                    {#if Object.keys(test.review.sources.assertions ?? {}).some( (id) => id.startsWith("service-" + row.service.id + "-") )}<p>
+                        Protection · {row.service.name}
+                      </p>{/if}
+                  {/each}
                   <pre>{display(test)}</pre>
                   {#each ["allow", "drop"] as expected (expected)}<button
                       onclick={() => run("approve", { id: test.id, expected })}

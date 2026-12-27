@@ -1,6 +1,7 @@
 //! Policy input and normalized matchers. This crate has no OS dependencies.
 use anyhow::{Context, Result, ensure};
 use ipnet::Ipv4Net;
+pub mod protection;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},

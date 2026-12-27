@@ -75,7 +75,7 @@ with tempfile.TemporaryDirectory() as tmp:
     storage('migrate',Path(tmp)/'future',False)
     storage('restore',backup)
     with closing(sqlite3.connect(db)) as cx:
-        assert cx.execute('pragma user_version').fetchone()==(1,)
+        assert cx.execute('pragma user_version').fetchone()==(2,)
         assert not cx.execute("select name from sqlite_master where name='traffic_flow_time'").fetchone()
         cx.execute("insert into audit values(999,'{}','broken')")
         cx.commit()

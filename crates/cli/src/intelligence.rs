@@ -16,7 +16,7 @@ struct Profile {
     second: u64,
     count: u32,
 }
-fn scopes(e: &Value) -> Vec<String> {
+pub(crate) fn scopes(e: &Value) -> Vec<String> {
     let f = &e["evidence"]["input"];
     if f.is_null() {
         return vec![];

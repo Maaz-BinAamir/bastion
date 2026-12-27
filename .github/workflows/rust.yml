@@ -21,6 +21,7 @@ jobs:
       - run: npx playwright install --with-deps chromium
         working-directory: dashboard
       - run: python3 examples/m4/demo.py target/release/bastion --browser
+      - run: python3 examples/m4/demo.py target/release/bastion --protected target/protected --browser
       - run: cargo doc --locked --workspace --no-deps
       - run: python3 evaluation/run.py target/release/bastion target/report
       - run: bash packaging/build.sh target/release/bastion target/dist

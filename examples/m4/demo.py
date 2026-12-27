@@ -73,6 +73,14 @@ with tempfile.TemporaryDirectory() as tmp:
         origin='http://127.0.0.1:'+str(port)
         http.request('GET','/')
         assert b'Bastion' in http.getresponse().read()
+        if '--protected' in sys.argv:
+            from protected import run
+            def restart():
+                global m
+                stop(m)
+                m=manager()
+            run(cli,admin,password,origin,sys.argv[sys.argv.index('--protected')+1],browser,restart)
+            sys.exit()
         if browser:
             sp.run(['node.exe' if os.getenv('WSL_DISTRO_NAME') else 'node','dashboard/smoke.mjs',origin],check=True)
             assert cli()['outcome']=='rollback'

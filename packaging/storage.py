@@ -5,7 +5,8 @@ from contextlib import closing
 from pathlib import Path
 
 def validate(db, checkpoint):
-    if db.execute('pragma user_version').fetchone()!=(1,) or db.execute('pragma integrity_check').fetchall()!=[('ok',)]:
+    version=db.execute('pragma user_version').fetchone()[0]
+    if version not in (1,2) or db.execute('pragma integrity_check').fetchall()!=[('ok',)]:
         raise ValueError('incompatible or corrupt database')
     columns = {
         'traffic':'at,flow,body', 'metadata':'key,value', 'versions':'version,body',
@@ -13,6 +14,8 @@ def validate(db, checkpoint):
         'approved':'input,id,expected,approved_at', 'suggestions':'id,input,review',
         'runs':'version,report,created',
     }
+    if version==2:
+        columns['reviews']='id,body'
     for table, fields in columns.items():
         db.execute(f'select {fields} from {table} limit 0')
     if db.execute('pragma foreign_key_check').fetchone():
@@ -62,7 +65,7 @@ def main():
                 with closing(sqlite3.connect(stage)) as db:
                     with db:
                         db.execute('CREATE INDEX traffic_flow_time ON traffic(flow,at)')
-                        db.execute("INSERT INTO migrations VALUES('traffic index',1,1,NULL,'installed')")
+                        db.execute("INSERT INTO migrations VALUES('traffic index',?,?,NULL,'installed')",(db.execute('pragma user_version').fetchone()[0],)*2)
                     validate(db,args.checkpoint)
             os.replace(stage,live)
             fd=os.open(admin,os.O_DIRECTORY)

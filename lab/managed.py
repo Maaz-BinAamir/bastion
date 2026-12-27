@@ -8,7 +8,7 @@ import tempfile
 import time
 from pathlib import Path
 
-binary, user = sys.argv[1:]
+binary, user = sys.argv[1:3]
 uid = pwd.getpwnam(user).pw_uid
 assert uid and os.getuid() == 0
 host = ['ip','netns','exec','bst-m1-host']
@@ -40,7 +40,8 @@ with tempfile.TemporaryDirectory(dir='/run') as tmp:
         time.sleep(.4)
         m=sp.Popen([*host,*unprivileged,'--config',config,'manage',admin,root/'state/guard.sock','--setup'],stdin=sp.PIPE)
         procs.append(m)
-        m.stdin.write(os.urandom(24).hex().encode()+b'\n')
+        password=os.urandom(24).hex()
+        m.stdin.write(password.encode()+b'\n')
         m.stdin.close()
         time.sleep(.6)
         s=cli()
@@ -52,6 +53,10 @@ with tempfile.TemporaryDirectory(dir='/run') as tmp:
  }
 }
 """)
+        if len(sys.argv)==4:
+            from response import exercise
+            exercise(cli, host, password, sys.argv[3])
+            sys.exit()
         def ticks():
             fields=Path(f'/proc/{procs[0].pid}/stat').read_text().rsplit(')',1)[1].split()
             return int(fields[11])+int(fields[12])

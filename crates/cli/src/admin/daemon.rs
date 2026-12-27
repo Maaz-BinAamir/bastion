@@ -132,6 +132,10 @@ impl Guard {
                 let mut d = self.disk.clone();
                 d["checkpoint"] = json!(hash(&record));
                 d["seq"] = record["seq"].clone();
+                if let Some(items) = record["event"].get("protections") {
+                    d["registry_revision"] = record["seq"].clone();
+                    d["registry_digest"] = json!(hash(items));
+                }
                 d["intent"] = record["event"].clone();
                 save(&self.dir, &d)?;
                 self.disk = d;
@@ -163,9 +167,28 @@ impl Guard {
                                 .is_some_and(|r| !r.trim().is_empty())),
                     "missing activation audit"
                 );
-                let p = parse(&policy)?;
+                ensure!(
+                    intent["revision"].as_u64()
+                        == Some(self.disk["registry_revision"].as_u64().unwrap_or(0))
+                        && (if self.disk["registry_digest"].is_null() {
+                            intent["requirements"] == json!([])
+                        } else {
+                            self.disk["registry_digest"] == hash(&intent["requirements"])
+                        }),
+                    "stale protection evidence"
+                );
+                let items = serde_json::from_value::<Vec<bastion_core::protection::Protection>>(
+                    intent["requirements"].clone(),
+                )?;
+                let mut checked = parse(&policy)?;
+                let inline = checked.requirements.len();
+                bastion_core::protection::attach(&mut checked, &items)?;
                 let restore = parse(&self.disk["confirmed"])?;
-                let checks = analysis::inspect(&p, None, &Default::default());
+                let checks = analysis::inspect(&checked, None, &Default::default());
+                ensure!(
+                    checks["complete_grid"] == true && (!override_checks || seconds > 0),
+                    "Incomplete analysis or unsafe override"
+                );
                 ensure!(
                     override_checks
                         || !matches!(
@@ -174,6 +197,8 @@ impl Guard {
                         ),
                     "assertion failure"
                 );
+                checked.requirements.truncate(inline);
+                let p = checked;
                 let mut d = self.disk.clone();
                 d["id"] = json!(id);
                 d["pending"] = json!(seconds > 0);

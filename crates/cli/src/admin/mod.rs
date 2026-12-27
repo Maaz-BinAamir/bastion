@@ -18,6 +18,8 @@ use std::{
     time::{Duration, Instant},
 };
 mod daemon;
+mod investigation;
+mod protections;
 mod service;
 mod web;
 pub use daemon::guard;
