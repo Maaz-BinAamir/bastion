@@ -4,18 +4,235 @@ use rand::{Rng, SeedableRng, rngs::StdRng, seq::SliceRandom};
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{collections::BTreeMap, time::Instant};
+use sha2::Digest;
+
+#[cfg(test)]
+mod evaluation;
+use std::{cell::OnceCell, collections::BTreeMap, time::Instant};
 
 #[derive(Default, Serialize, Deserialize)]
 pub struct Profiles(BTreeMap<String, Profile>);
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 struct Profile {
     start: u64,
     end: u64,
     samples: Vec<u32>,
     second: u64,
     count: u32,
+    #[serde(default)]
+    alerted: bool,
+    #[serde(default)]
+    sensitivity: Sensitivity,
+    #[serde(default)]
+    deviation: Deviation,
+    #[serde(skip)]
+    moments: OnceCell<(f64, f64)>,
 }
+
+const SAMPLES: usize = 128;
+const MIN_ACTIVE: usize = 8;
+const DEVIATION_SECONDS: u32 = 16;
+const DEVIATION_GAP: u64 = 60;
+
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(try_from = "u8", into = "u8")]
+enum Sensitivity {
+    Two = 2,
+    #[default]
+    Three = 3,
+    Four = 4,
+    Five = 5,
+}
+
+impl TryFrom<u8> for Sensitivity {
+    type Error = &'static str;
+
+    fn try_from(value: u8) -> std::result::Result<Self, Self::Error> {
+        match value {
+            2 => Ok(Self::Two),
+            3 => Ok(Self::Three),
+            4 => Ok(Self::Four),
+            5 => Ok(Self::Five),
+            _ => Err("sensitivity must be 2, 3, 4 or 5"),
+        }
+    }
+}
+
+impl From<Sensitivity> for u8 {
+    fn from(value: Sensitivity) -> Self {
+        value as u8
+    }
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Deviation {
+    n: u32,
+    sum: u64,
+    previous: Option<bool>,
+    warning: Option<Warning>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Warning {
+    at: u64,
+    higher: bool,
+    recent_mean: f64,
+}
+
+impl Deviation {
+    fn observe(&mut self, at: u64, count: u32, mean: f64, sd: f64) {
+        if self.warning.is_some() {
+            return;
+        }
+        self.n += 1;
+        self.sum += u64::from(count);
+        if self.n != DEVIATION_SECONDS {
+            return;
+        }
+        let recent_mean = self.sum as f64 / f64::from(self.n);
+        let shift = recent_mean - mean;
+        let direction = (shift.abs() > sd.max(1.)).then_some(shift.is_sign_positive());
+        if let Some(higher) = direction
+            && self.previous == direction
+        {
+            self.warning = Some(Warning {
+                at,
+                higher,
+                recent_mean,
+            });
+        }
+        self.previous = direction;
+        self.n = 0;
+        self.sum = 0;
+    }
+
+    fn gap(&mut self) {
+        self.n = 0;
+        self.sum = 0;
+        self.previous = None;
+    }
+}
+
+impl Profile {
+    fn new(start: u64, end: u64, samples: Vec<u32>, sensitivity: Sensitivity) -> Self {
+        Self {
+            start,
+            end,
+            samples,
+            sensitivity,
+            second: 0,
+            count: 0,
+            alerted: false,
+            deviation: Deviation::default(),
+            moments: OnceCell::new(),
+        }
+    }
+
+    fn moments(&self) -> (f64, f64) {
+        *self.moments.get_or_init(|| stats(&self.samples))
+    }
+
+    fn threshold(&self, mean: f64, sd: f64) -> f64 {
+        (mean + f64::from(u8::from(self.sensitivity)) * sd.max(1.)).ceil()
+    }
+
+    fn review(&self, scope: &str) -> Value {
+        let (mean, sd) = self.moments();
+        json!({"scope":scope,"start":self.start,"end":self.end,"active_seconds":self.samples.len(),
+            "mean":mean,"standard_deviation":sd,"alert_at":self.threshold(mean,sd),
+            "sensitivity":self.sensitivity,"baseline_deviation":self.deviation.warning})
+    }
+}
+
+fn training_window(start: u64, end: u64) -> Result<()> {
+    ensure!(
+        start <= end && end - start <= 86400 && end < bastion_core::unix_time(),
+        "select completed seconds within a 24-hour interval"
+    );
+    Ok(())
+}
+
+fn training_bins(events: &[Value]) -> Result<BTreeMap<String, BTreeMap<u64, u32>>> {
+    let mut bins = BTreeMap::<String, BTreeMap<u64, u32>>::new();
+    for e in events {
+        let at = e["at"].as_u64().context("event time")?;
+        for k in scopes(e) {
+            *bins.entry(k).or_default().entry(at).or_default() += 1;
+        }
+    }
+    Ok(bins)
+}
+
+fn latest(bins: &BTreeMap<u64, u32>) -> Vec<u32> {
+    bins.values()
+        .skip(bins.len().saturating_sub(SAMPLES))
+        .copied()
+        .collect()
+}
+
+pub struct Refresh {
+    scope: String,
+    profile: Profile,
+    pub review: Value,
+}
+
+impl Refresh {
+    pub fn apply(mut self, profiles: &mut Profiles) {
+        if let Some(current) = profiles.0.get(&self.scope)
+            && current.second > self.profile.end
+        {
+            self.profile.second = current.second;
+            self.profile.count = current.count;
+            self.profile.alerted = current.alerted;
+        }
+        profiles.0.insert(self.scope, self.profile);
+    }
+}
+
+struct AlertGroup {
+    first: u64,
+    last: u64,
+    alerts: Vec<Value>,
+}
+
+pub fn group_alerts(rows: impl IntoIterator<Item = Value>, offset: usize) -> Value {
+    // Fixed minute buckets keep grouping stable across reads and retention.
+    // The original event JSON remains the source for each investigation.
+    let mut groups = BTreeMap::<_, AlertGroup>::new();
+    for alert in rows {
+        let Some(at) = alert["at"].as_u64() else {
+            continue;
+        };
+        let key = (
+            at / 60,
+            alert["scope"].to_string(),
+            alert["detector"].to_string(),
+            alert["training"].to_string(),
+            alert["sensitivity"].as_u64().unwrap_or(3),
+        );
+        let group = groups.entry(key).or_insert_with(|| AlertGroup {
+            first: at,
+            last: at,
+            alerts: Vec::new(),
+        });
+        group.first = group.first.min(at);
+        group.last = group.last.max(at);
+        group.alerts.push(alert);
+    }
+    let mut groups: Vec<_> = groups.into_iter().collect();
+    groups.sort_unstable_by(|(ka, a), (kb, b)| b.last.cmp(&a.last).then_with(|| ka.cmp(kb)));
+    json!(
+        groups
+            .into_iter()
+            .skip(offset)
+            .take(50)
+            .map(|(id, group)| {
+                json!({"id":id,"first":group.first,"last":group.last,"alerts":group.alerts})
+            })
+            .collect::<Vec<_>>()
+    )
+}
+
 pub(crate) fn scopes(e: &Value) -> Vec<String> {
     let f = &e["evidence"]["input"];
     if f.is_null() {
@@ -62,42 +279,84 @@ impl Profiles {
         Ok(())
     }
     pub fn review(&self) -> Value {
-        Value::Array(self.0.iter().map(|(scope,p)|{let (mean,sd)=stats(&p.samples);json!({"scope":scope,"start":p.start,"end":p.end,"active_seconds":p.samples.len(),"mean":mean,"standard_deviation":sd,"alert_at":(mean+3.*sd.max(1.)).ceil()})}).collect())
+        Value::Array(
+            self.0
+                .iter()
+                .map(|(scope, profile)| profile.review(scope))
+                .collect(),
+        )
     }
+
+    pub fn set_sensitivity(&mut self, scope: &str, value: u8) -> Result<(u8, Value)> {
+        let p = self.0.get_mut(scope).context("unknown profile")?;
+        let previous = p.sensitivity.into();
+        p.sensitivity = Sensitivity::try_from(value).map_err(anyhow::Error::msg)?;
+        Ok((previous, p.review(scope)))
+    }
+
     pub fn learn(&mut self, events: &[Value], start: u64, end: u64) -> Result<()> {
+        training_window(start, end)?;
+        let bins = training_bins(events)?;
         ensure!(
-            start <= end && end < bastion_core::unix_time(),
-            "select completed seconds"
-        );
-        let mut bins = BTreeMap::<String, BTreeMap<u64, u32>>::new();
-        for e in events {
-            let at = e["at"].as_u64().context("event time")?;
-            for k in scopes(e) {
-                *bins.entry(k).or_default().entry(at).or_default() += 1;
-            }
-        }
-        ensure!(
-            bins.get("host").is_some_and(|x| x.len() >= 8),
+            bins.get("host").is_some_and(|x| x.len() >= MIN_ACTIVE),
             "need eight active seconds"
         );
-        for (k, b) in bins {
-            if b.len() < 8 {
-                continue;
-            }
-            let p = self.0.entry(k).or_default();
-            ensure!(start > p.end, "training windows must advance");
-            let n = if p.samples.is_empty() {
-                p.start = start;
-                128
-            } else {
-                p.samples.len().div_ceil(4)
-            };
-            p.samples.extend(b.values().skip(b.len().saturating_sub(n)));
-            p.samples.drain(..p.samples.len().saturating_sub(128));
-            p.end = end;
+        let new_profiles: Vec<_> = bins
+            .into_iter()
+            .filter(|(k, b)| b.len() >= MIN_ACTIVE && !self.0.contains_key(k))
+            .collect();
+        ensure!(
+            !new_profiles.is_empty(),
+            "Existing profiles require an approved baseline refresh"
+        );
+        ensure!(
+            self.0.len() + new_profiles.len() <= 128,
+            "profile limit reached"
+        );
+        for (scope, bins) in new_profiles {
+            self.0.insert(
+                scope,
+                Profile::new(start, end, latest(&bins), Sensitivity::default()),
+            );
         }
-        ensure!(self.0.len() <= 128, "profile limit reached");
         Ok(())
+    }
+
+    pub fn review_refresh(
+        &self,
+        scope: &str,
+        events: &[Value],
+        start: u64,
+        end: u64,
+    ) -> Result<Refresh> {
+        training_window(start, end)?;
+        let current = self.0.get(scope).context("unknown profile")?;
+        ensure!(start > current.end, "training windows must advance");
+        let bins = training_bins(events)?;
+        let counts = bins
+            .get(scope)
+            .filter(|b| b.len() >= MIN_ACTIVE)
+            .context("need eight active seconds for this profile")?;
+        let profile = Profile::new(start, end, latest(counts), current.sensitivity);
+        let id = format!(
+            "{:x}",
+            sha2::Sha256::digest(serde_json::to_vec(&json!([
+                scope,
+                current.start,
+                current.end,
+                current.sensitivity,
+                current.samples,
+                start,
+                end,
+                counts
+            ]))?)
+        );
+        Ok(Refresh {
+            scope: scope.into(),
+            review: json!({"id":id,"scope":scope,"current":current.review(scope),
+                "proposed":profile.review(scope),"observed_active_seconds":counts.len()}),
+            profile,
+        })
     }
     pub fn observe(&mut self, e: &mut Value) {
         let mut alerts = vec![];
@@ -109,15 +368,25 @@ impl Profiles {
             if at <= p.end || at < p.second {
                 continue;
             }
+            let (mean, sd) = p.moments();
             if p.second != at {
+                if p.second > p.end {
+                    p.deviation.observe(p.second, p.count, mean, sd);
+                    if at - p.second > DEVIATION_GAP {
+                        p.deviation.gap();
+                    }
+                }
                 p.second = at;
-                p.count = 0
+                p.count = 0;
+                p.alerted = false;
             }
             p.count = p.count.saturating_add(1);
-            let (mean, sd) = stats(&p.samples);
             let z = (p.count as f64 - mean) / sd.max(1.);
-            if p.count as f64 == (mean + 3. * sd.max(1.)).ceil() {
-                alerts.push(json!({"scope":k,"at":at,"detector":"rate-v1","training":[p.start,p.end],"packets_this_second":p.count,"expected":mean,"standard_deviation":sd,"score":z,"reason":"Packet count reached three deviations above the trusted mean (one packet minimum scale). Advisory only."}));
+            if !p.alerted && f64::from(p.count) == p.threshold(mean, sd) {
+                p.alerted = true;
+                alerts.push(json!({"scope":k,"at":at,"detector":"rate-v1","training":[p.start,p.end],
+                    "packets_this_second":p.count,"expected":mean,"standard_deviation":sd,"score":z,
+                    "sensitivity":p.sensitivity,"reason":format!("Packet count reached {} deviations above the trusted mean (one packet minimum scale). Advisory only.", u8::from(p.sensitivity))}));
             }
         }
         if !alerts.is_empty() {
@@ -251,6 +520,74 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn legacy_profile_scoring_persistent_warning_and_refresh() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch("CREATE TABLE metadata(key TEXT PRIMARY KEY,value TEXT)")?;
+        let training: Vec<_> = (1..=150)
+            .map(|at| json!({"at":at,"evidence":{"input":{"dst":"fixture"}}}))
+            .collect();
+        let mut trained = Profiles::default();
+        trained.learn(&training, 1, 150)?;
+        assert_eq!(trained.review()[0]["active_seconds"], 128);
+        assert_eq!(trained.review()[0]["sensitivity"], 3);
+        let mut legacy = serde_json::to_value(&trained)?;
+        for profile in legacy.as_object_mut().context("profile map")?.values_mut() {
+            let object = profile.as_object_mut().context("profile")?;
+            object.remove("alerted");
+            object.remove("sensitivity");
+            object.remove("deviation");
+        }
+        db.execute(
+            "INSERT INTO metadata VALUES('profiles',?)",
+            [legacy.to_string()],
+        )?;
+        let mut profiles = Profiles::load(&db)?;
+        assert_eq!(profiles.review()[0]["sensitivity"], 3);
+        assert!(profiles.set_sensitivity("host", 6).is_err());
+        profiles.set_sensitivity("host", 5)?;
+        let mut raw = vec![];
+        for at in 181..214 {
+            for count in 1..=8 {
+                let mut event = json!({"at":at,"evidence":{"input":{"dst":"fixture"}},"decision":{"action":"drop"}});
+                profiles.observe(&mut event);
+                assert_eq!(event["decision"]["action"], "drop");
+                if let Some(rows) = event["alerts"].as_array() {
+                    for alert in rows {
+                        if alert["scope"] == "host" {
+                            assert_eq!(count, 6);
+                            raw.push(alert.clone());
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(raw.len(), 33);
+        let groups = group_alerts(raw, 0);
+        assert_eq!(groups[0]["alerts"].as_array().map(Vec::len), Some(33));
+        assert_eq!(profiles.review()[0]["baseline_deviation"]["higher"], true);
+        assert_eq!(profiles.review()[0]["alert_at"], 6.0);
+        profiles.save(&db)?;
+        let mut profiles = Profiles::load(&db)?;
+        assert_eq!(profiles.review()[0]["baseline_deviation"]["higher"], true);
+        let trusted = (240..390)
+            .flat_map(|at| {
+                (0..8).map(move |_| json!({"at":at,"evidence":{"input":{"dst":"fixture"}}}))
+            })
+            .collect::<Vec<_>>();
+        let refresh = profiles.review_refresh("host", &trusted, 240, 389)?;
+        assert_eq!(refresh.review["proposed"]["active_seconds"], 128);
+        assert_eq!(refresh.review["proposed"]["sensitivity"], 5);
+        assert_eq!(refresh.review["proposed"]["alert_at"], 13.0);
+        assert_eq!(profiles.review()[0]["alert_at"], 6.0);
+        refresh.apply(&mut profiles);
+        assert!(profiles.review()[0]["baseline_deviation"].is_null());
+        assert_eq!(profiles.review()[0]["alert_at"], 13.0);
+        assert!(profiles.review_refresh("host", &trusted, 240, 389).is_err());
+        assert_eq!(profiles.review()[1]["end"], 150);
+        Ok(())
+    }
+
+    #[test]
     fn reviewed_windows_only_and_no_verdict_changes() -> Result<()> {
         let mut p = Profiles::default();
         let events: Vec<_> = (1..=8)
@@ -267,6 +604,12 @@ mod tests {
             assert_eq!(e["decision"], json!({"action":"allow"}));
             assert_eq!(e["alerts"].is_array(), i == 4);
         }
+        p.set_sensitivity("host", 5)?;
+        let mut same_second = events[0].clone();
+        same_second["at"] = json!(9);
+        p.observe(&mut same_second);
+        assert!(same_second["alerts"].is_null());
+        p.set_sensitivity("host", 3)?;
         assert_eq!(old, p.review());
         Ok(())
     }

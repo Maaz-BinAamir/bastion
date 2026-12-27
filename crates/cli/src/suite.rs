@@ -156,6 +156,7 @@ struct Sources {
     change: bool,
     assertions: BTreeMap<String, Action>,
     history: Vec<u64>,
+    outcome: Option<(Action, Option<Action>)>,
 }
 type Set = BTreeSet<String>;
 fn metric(all: &Set, hits: &Set) -> Value {
@@ -195,70 +196,90 @@ pub(super) fn review(
     test: bool,
 ) -> Result<Value> {
     let mut cases = BTreeMap::<String, Sources>::new();
-    let mut work = 0usize;
-    let complete = analysis::visit(p, old, true, |f, reply| {
-        work +=
-            1 + p.rules.len() + p.requirements.len() + old.as_ref().map_or(0, |o| o.rules.len());
-        if work > 5_000_000 || cases.len() >= 10000 {
+    let mut boundaries = Set::new();
+    let mut changes = Set::new();
+    let mut work = analysis::Work::new(5_000_000);
+    let mut index = analysis::PolicyIndex::new(p);
+    let mut previous = old.map(analysis::PolicyIndex::new);
+    let complete = analysis::visit(p, old, true, |f, reply, boundary| {
+        if !work.spend(1) || cases.len() >= 10000 {
             return false;
         }
-        let change = old
-            .as_ref()
-            .is_some_and(|o| o.resolve(f, reply, None).action != p.resolve(f, reply, None).action);
-        let assertions = p
-            .requirements
-            .iter()
-            .filter(|a| a.matches(f))
-            .map(|a| (a.id.clone(), a.action))
-            .collect::<BTreeMap<_, _>>();
-        let boundary = p
-            .rules
-            .iter()
-            .chain(&p.requirements)
-            .chain(old.iter().flat_map(|o| &o.rules))
-            .any(|r| r.enabled && r.same_scope(f));
-        if boundary || change || !assertions.is_empty() {
+        // With no previous policy, coverage only needs the boundary hashes.
+        let mut prior = None;
+        let mut current = None;
+        if let Some(o) = &mut previous {
+            let Some((before, _, _)) = o.evaluate(f, reply, &mut work) else {
+                return false;
+            };
+            prior = Some(before.action);
+        }
+        if prior.is_some() || (!test && boundary) {
+            let Some((after, _, _)) = index.evaluate(f, reply, &mut work) else {
+                return false;
+            };
+            current = Some(after.action);
+        }
+        let change = prior.is_some() && prior != current;
+        if !boundary && !change {
+            return true;
+        }
+        let key = input(f, reply);
+        // Account for serialization, hashing and coverage/report entries.
+        if !work.spend(24 + key.len().div_ceil(16)) {
+            return false;
+        }
+        if test {
+            let hash = digest(&key);
+            if boundary {
+                boundaries.insert(hash.clone());
+            }
+            if change {
+                changes.insert(hash);
+            }
+        } else {
+            let Some(required) = index.requirements(f, &mut work) else {
+                return false;
+            };
+            let assertions = required.iter().map(|a| (a.id.clone(), a.action)).collect();
             cases.insert(
-                input(f, reply),
+                key,
                 Sources {
                     boundary,
                     change,
                     assertions,
+                    outcome: current.map(|action| (action, prior)),
                     ..Default::default()
                 },
             );
         }
         true
     });
-    for (key, seq) in h.inputs {
-        cases.entry(key).or_default().history.push(seq);
+    if !test {
+        for (key, seq) in h.inputs {
+            cases.entry(key).or_default().history.push(seq);
+        }
     }
     let mut conn = open(db)?;
     let tx = conn.transaction()?;
-    let base = old.as_ref().map(|o| &o.version);
+    let base = old.map(|o| &o.version);
     let mut proposals = vec![];
-    let mut boundaries = Set::new();
-    let mut changes = Set::new();
+    let mut insert = tx.prepare_cached("INSERT OR IGNORE INTO suggestions VALUES(?,?,?)")?;
     for (key, s) in &cases {
-        let hash = digest(key);
-        if s.boundary {
-            boundaries.insert(hash.clone());
-        }
-        if s.change {
-            changes.insert(hash.clone());
-        }
-        if !test {
-            let (f, r): (Facts, bool) = serde_json::from_str(key)?;
-            let review = json!({"version":p.version,"previous":base,"input":f,"reply":r,"proposed":p.resolve(&f,r,None).action,"before":old.as_ref().map(|o|o.resolve(&f,r,None).action),"sources":{"boundary":s.boundary,"change":s.change,"assertions":s.assertions,"history":s.history,"capture":h.report["capture"],"observed_version":h.report["observed_version"]}});
-            let raw = review.to_string();
-            let id = digest(&raw);
-            tx.execute(
-                "INSERT OR IGNORE INTO suggestions VALUES(?,?,?)",
-                params![id, key, raw],
-            )?;
-            proposals.push(json!({"id":id,"case":hash,"review":review}));
-        }
+        let (f, r): (Facts, bool) = serde_json::from_str(key)?;
+        let (proposed, before) = s.outcome.unwrap_or_else(|| {
+            (
+                p.resolve(&f, r, None).action,
+                old.map(|o| o.resolve(&f, r, None).action),
+            )
+        });
+        let review = json!({"version":p.version,"previous":base,"input":f,"reply":r,"proposed":proposed,"before":before,"sources":{"boundary":s.boundary,"change":s.change,"assertions":s.assertions,"history":s.history,"capture":h.report["capture"],"observed_version":h.report["observed_version"]}});
+        let raw = review.to_string();
+        let id = digest(&raw);
+        insert.execute(params![id, key, raw])?;
+        proposals.push(json!({"id":id,"case":digest(key),"review":review}));
     }
+    drop(insert);
     if !test {
         tx.commit()?;
         return Ok(

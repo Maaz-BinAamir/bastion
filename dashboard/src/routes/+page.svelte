@@ -5,6 +5,7 @@
   import Investigation from "../lib/Investigation.svelte";
   import RuleDraft from "../lib/RuleDraft.svelte";
   import Impact from "../lib/Impact.svelte";
+  import Intelligence from "../lib/Intelligence.svelte";
   let registry = $state(),
     inspection = $state(),
     origin = $state(),
@@ -74,9 +75,7 @@
     return { start, end, origin };
   }
   import { onMount } from "svelte";
-  let start = $state(),
-    end = $state(),
-    dataset = $state(""),
+  let dataset = $state(""),
     comparison = $state();
   let auth = $state(),
     password = $state(""),
@@ -232,10 +231,13 @@
       } else if (op === "simulate" && tab === "Traffic")
         trace = await send(op, args);
       else if (op === "compare") comparison = await send(op, args);
-      else if (op === "train") {
-        await send(op, args);
-        offset = 0;
-        result = await send("intelligence");
+      else if (op === "review_baseline") return await send(op, args);
+      else if (["train", "set_sensitivity", "refresh_baseline"].includes(op)) {
+        const saved = await send(op, args);
+        result = await send("intelligence", { grouped: true, offset });
+        return saved;
+      } else if (op === "intelligence") {
+        result = await send(op, { ...args, grouped: true });
       } else result = await send(op, args);
     } catch (e) {
       error = e.message;
@@ -364,7 +366,7 @@
     list === "audit"
       ? result?.records?.length === 50
       : list === "intelligence"
-        ? result?.alerts?.length === 50
+        ? result?.alert_groups?.length === 50
         : result?.length ===
           (["versions", "responses"].includes(list) ? 20 : 100),
   );
@@ -388,14 +390,12 @@
     ),
   );
   const trafficRows = $derived(
-    filtered
-      .slice(0, tab === "Overview" ? 5 : 100)
-      .map((event) => ({
-        event,
-        f: event.evidence?.input,
-        path: event.identity?.application?.path ?? "Unknown",
-        d: event.decision,
-      })),
+    filtered.slice(0, tab === "Overview" ? 5 : 100).map((event) => ({
+      event,
+      f: event.evidence?.input,
+      path: event.identity?.application?.path ?? "Unknown",
+      d: event.decision,
+    })),
   );
   let bins = $derived.by(() => {
     const rows = recent ?? [];
@@ -1177,55 +1177,7 @@
                 {display}
                 select={selectTarget}
               />{/if}
-            <section>
-              <h2>Recent alerts</h2>
-              <p>Advisory only · packets per active second</p>
-              {#each result?.alerts?.flat() ?? [] as alert, i (i)}
-                <details>
-                  <summary>
-                    {display(alert.scope)} · {alert.packets_this_second} packets ·
-                    expected
-                    {alert.expected.toFixed(1)}
-                  </summary>{alert.reason}
-                  <button onclick={() => run("investigate", { alert })}>
-                    Investigate
-                  </button>
-                  <pre>{display(alert)}</pre>
-                </details>
-              {:else}<p>No alerts on this page.</p>{/each}
-            </section>
-            <section>
-              <h2>Trusted profiles</h2>
-              {#each result?.profiles ?? [] as p (p.scope)}
-                <details>
-                  <summary>
-                    {display(p.scope)} · alert at {p.alert_at} packets
-                  </summary>
-                  <pre>{display(p)}</pre>
-                </details>
-              {:else}<p>No approved observations yet.</p>{/each}
-            </section>
-            <section>
-              <h2>Train detector</h2>
-              <p>
-                Review traffic first. Select at least 8 completed active seconds
-                and up to 4,096 events.
-              </p>
-              <div class="fields">
-                <label>
-                  Start (Unix seconds)<input type="number" bind:value={start} />
-                </label>
-                <label>
-                  End (inclusive)<input type="number" bind:value={end} />
-                </label>
-                <button
-                  disabled={busy || !start || !end}
-                  onclick={() => run("train", { approve: true, start, end })}
-                >
-                  Trust interval and train
-                </button>
-              </div>
-            </section>
+            <Intelligence {result} {busy} {display} {run} />
             <details>
               <summary>
                 Compare statistical detection and Isolation Forest

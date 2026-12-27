@@ -20,6 +20,31 @@ fn rows(db: &Connection, sql: &str, offset: u64) -> Result<V> {
     }
     Ok(json!(result))
 }
+fn training_events(db: &Connection, q: &V) -> Result<(u64, u64, Vec<V>)> {
+    let start = q["start"].as_u64().context("start")?;
+    let end = q["end"].as_u64().context("end")?;
+    ensure!(
+        start <= end && end - start <= 86400 && end < now(),
+        "select completed seconds within a 24-hour interval"
+    );
+    let mut stmt = db.prepare(
+        "SELECT body FROM traffic WHERE at BETWEEN ? AND ? ORDER BY at,rowid LIMIT 4097",
+    )?;
+    let mut rows = stmt.query(params![start, end])?;
+    let mut events = vec![];
+    let mut bytes = 0;
+    while let Some(row) = rows.next()? {
+        let raw: String = row.get(0)?;
+        bytes += raw.len();
+        ensure!(
+            events.len() < 4096 && bytes <= 8 * 1024 * 1024,
+            "select a smaller interval"
+        );
+        events.push(serde_json::from_str(&raw)?);
+    }
+    Ok((start, end, events))
+}
+
 fn chain(db: &Connection, checkpoint: &str) -> Result<(i64, String)> {
     let mut prev = String::new();
     let mut seq = 0;
@@ -93,14 +118,20 @@ fn risks(old: &Policy, p: &Policy, failed: bool, port: u16) -> Result<Vec<&'stat
     let mut expansion = p.defaults.unsupported != old.defaults.unsupported
         && p.defaults.unsupported == Action::Allow;
     let mut drop_added = false;
-    let mut work = 0;
-    let complete = analysis::visit(p, Some(old), true, |f, r| {
-        work += 1 + old.rules.len() + p.rules.len();
-        if work > 5_000_000 {
+    let mut work = analysis::Work::new(5_000_000);
+    let mut prior = analysis::PolicyIndex::new(old);
+    let mut draft = analysis::PolicyIndex::new(p);
+    let complete = analysis::visit(p, Some(old), true, |f, r, _| {
+        if !work.spend(1) {
             return false;
         }
-        let before = old.resolve(f, r, None).action;
-        let after = p.resolve(f, r, None).action;
+        let Some((before, _, _)) = prior.evaluate(f, r, &mut work) else {
+            return false;
+        };
+        let Some((after, _, _)) = draft.evaluate(f, r, &mut work) else {
+            return false;
+        };
+        let (before, after) = (before.action, after.action);
         if before != after {
             expansion |= after == Action::Allow;
             drop_added |= after == Action::Drop;
@@ -114,8 +145,15 @@ fn risks(old: &Policy, p: &Policy, failed: bool, port: u16) -> Result<Vec<&'stat
                 } else {
                     probe.sport = n;
                 }
-                removed |= old.resolve(&probe, r, None).action == Action::Allow
-                    && p.resolve(&probe, r, None).action == Action::Drop;
+                let Some((before, _, _)) = prior.evaluate(&probe, r, &mut work) else {
+                    return false;
+                };
+                if before.action == Action::Allow {
+                    let Some((after, _, _)) = draft.evaluate(&probe, r, &mut work) else {
+                        return false;
+                    };
+                    removed |= after.action == Action::Drop;
+                }
             }
         }
         true
@@ -303,7 +341,7 @@ impl Service {
         let op = field(q, "op")?;
         let mut s = self.guard(json!({"op":"status"}))?;
 
-        let db = match self.connect().and_then(|db| {
+        let mut db = match self.connect().and_then(|db| {
             self.sync(&db, &mut s)?;
             Ok(db)
         }) {
@@ -353,32 +391,67 @@ impl Service {
                 json!({"verified":s["verified"],"checkpoint":s["checkpoint"],"records":rows(&db,"SELECT body FROM audit ORDER BY seq DESC LIMIT 50 OFFSET ?",offset)?}),
             ),
             "compare" => intelligence::compare(&q["dataset"]),
-            "train" | "intelligence" => {
-                let mut profiles = Profiles::load(&db)?;
-                if op == "train" {
-                    ensure!(q["approve"] == true, "approve trusted interval");
-                    let start = q["start"].as_u64().context("start")?;
-                    let end = q["end"].as_u64().context("end")?;
-                    let mut stmt = db.prepare(
-                        "SELECT body FROM traffic WHERE at BETWEEN ? AND ? ORDER BY at LIMIT 4097",
-                    )?;
-                    let events = stmt
-                        .query_map(params![start, end], |r| r.get::<_, String>(0))?
-                        .map(|r| Ok(serde_json::from_str(&r?)?))
-                        .collect::<Result<Vec<V>>>()?;
-                    ensure!(events.len() <= 4096, "select a smaller interval");
-                    profiles.learn(&events, start, end)?;
-                    self.audit(
-                        &db,
-                        &mut s,
-                        actor,
-                        json!({"intent":"train","start":start,"end":end,"events":events.len()}),
-                    )?;
-                    profiles.save(&db)?;
+            "intelligence" => {
+                let profiles = Profiles::load(&db)?;
+                if q["grouped"] == true {
+                    let mut recent = rows(&db,"SELECT json_extract(body,'$.alerts') FROM traffic WHERE json_type(body,'$.alerts')='array' ORDER BY rowid DESC LIMIT 1025 OFFSET ?",0)?;
+                    let rows = recent.as_array_mut().context("expected alert rows")?;
+                    let partial = rows.len() > 1024;
+                    rows.truncate(1024);
+                    Ok(json!({"version":s["version"],"detector":"rate-v1","profiles":profiles.review(),
+                        "alert_groups":intelligence::group_alerts(rows.drain(..).flat_map(|v| v.as_array().cloned().unwrap_or_default()),offset as usize),
+                        "alert_groups_partial":partial}))
+                } else {
+                    Ok(json!({"version":s["version"],"detector":"rate-v1","profiles":profiles.review(),"alerts":rows(&db,"SELECT json_extract(body,'$.alerts') FROM traffic WHERE json_type(body,'$.alerts')='array' ORDER BY rowid DESC LIMIT 50 OFFSET ?",offset)?}))
                 }
-                Ok(
-                    json!({"version":s["version"],"detector":"rate-v1","profiles":profiles.review(),"alerts":rows(&db,"SELECT json_extract(body,'$.alerts') FROM traffic WHERE json_type(body,'$.alerts')='array' ORDER BY rowid DESC LIMIT 50 OFFSET ?",offset)?}),
-                )
+            }
+            "train" => {
+                ensure!(q["approve"] == true, "approve trusted interval");
+                let tx = db.transaction()?;
+                let (start, end, events) = training_events(&tx, q)?;
+                let mut profiles = Profiles::load(&tx)?;
+                profiles.learn(&events, start, end)?;
+                profiles.save(&tx)?;
+                self.audit(&tx, &mut s, actor, json!({
+                    "intent":"train","start":start,"end":end,"events":events.len()
+                }))?;
+                tx.commit()?;
+                Ok(json!({"version":s["version"],"detector":"rate-v1","profiles":profiles.review(),
+                    "alerts":rows(&db,"SELECT json_extract(body,'$.alerts') FROM traffic WHERE json_type(body,'$.alerts')='array' ORDER BY rowid DESC LIMIT 50 OFFSET ?",offset)?}))
+            }
+            "set_sensitivity" => {
+                let scope = field(q, "scope")?;
+                let value = q["sensitivity"].as_u64().and_then(|n| u8::try_from(n).ok()).context("sensitivity must be 2, 3, 4 or 5")?;
+                let tx = db.transaction()?;
+                let mut profiles = Profiles::load(&tx)?;
+                let (previous, profile) = profiles.set_sensitivity(scope, value)?;
+                profiles.save(&tx)?;
+                self.audit(&tx, &mut s, actor, json!({
+                    "intent":op,"scope":scope,"previous":previous,"sensitivity":value
+                }))?;
+                tx.commit()?;
+                Ok(profile)
+            }
+            "review_baseline" | "refresh_baseline" => {
+                let scope = field(q, "scope")?;
+                let tx = db.transaction()?;
+                let mut profiles = Profiles::load(&tx)?;
+                let (start, end, events) = training_events(&tx, q)?;
+                let refresh = profiles.review_refresh(scope, &events, start, end)?;
+                if op == "review_baseline" {
+                    return Ok(refresh.review);
+                }
+                ensure!(q["approve"] == true && q["id"] == refresh.review["id"], "approve the current baseline review");
+                ensure!(self.authenticate(field(q, "password")?), "invalid administrator password");
+                let review = refresh.review.clone();
+                refresh.apply(&mut profiles);
+                profiles.save(&tx)?;
+                self.audit(&tx, &mut s, actor, json!({
+                    "intent":op,"scope":scope,"start":start,"end":end,"events":events.len(),
+                    "review":review
+                }))?;
+                tx.commit()?;
+                Ok(review["proposed"].clone())
             }
             "traffic" => rows(
                 &db,

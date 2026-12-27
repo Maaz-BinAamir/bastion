@@ -563,8 +563,18 @@ impl Policy {
                     )
             })
         };
-        if let Some(r) = find(true).or_else(|| if reply { None } else { find(false) }) {
-            if let Some(reason) = r.mismatch(f) {
+        let selected = find(true).or_else(|| if reply { None } else { find(false) });
+        self.outcome(f, reply, selected.map(|r| (r, r.mismatch(f))))
+    }
+
+    fn outcome<'a>(
+        &'a self,
+        f: &Facts,
+        reply: bool,
+        selected: Option<(&'a Rule, Option<&'static str>)>,
+    ) -> Outcome<'a> {
+        if let Some((r, mismatch)) = selected {
+            if let Some(reason) = mismatch {
                 return Outcome {
                     action: self.defaults.unknown_identity,
                     reason,

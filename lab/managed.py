@@ -53,6 +53,14 @@ with tempfile.TemporaryDirectory(dir='/run') as tmp:
  }
 }
 """)
+        if len(sys.argv)==5 and sys.argv[3]=='--expanded':
+            from mixed_eval import exercise
+            exercise(cli, host, password, sys.argv[4], admin)
+            sys.exit()
+        if len(sys.argv)==5 and sys.argv[3]=='--scale':
+            from scale_eval import measure
+            measure(cli, sys.argv[4])
+            sys.exit()
         if len(sys.argv)==4:
             from response import exercise
             exercise(cli, host, password, sys.argv[3])

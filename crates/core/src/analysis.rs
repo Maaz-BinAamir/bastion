@@ -3,6 +3,9 @@ use super::*;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+mod index;
+pub use index::{PolicyIndex, Work};
+
 pub(crate) fn icmp_state(t: u8) -> State {
     match t {
         0 => State::Established,
@@ -180,7 +183,7 @@ pub fn visit(
     p: &Policy,
     old: Option<&Policy>,
     edges: bool,
-    mut check: impl FnMut(&Facts, bool) -> bool,
+    mut check: impl FnMut(&Facts, bool, bool) -> bool,
 ) -> bool {
     for direction in [Direction::Inbound, Direction::Outbound] {
         for protocol in [Protocol::Tcp, Protocol::Udp, Protocol::Icmp] {
@@ -292,7 +295,8 @@ pub fn visit(
                                             icmp_type,
                                             icmp_code,
                                         };
-                                        if valid(&f, reply) && !check(&f, reply) {
+                                        if valid(&f, reply) && !check(&f, reply, !rules.is_empty())
+                                        {
                                             return false;
                                         }
                                     }
@@ -316,69 +320,78 @@ struct Stats {
     blocked: Option<Value>,
 }
 pub fn inspect(p: &Policy, old: Option<&Policy>, e: &Evidence) -> Value {
-    let rules: Vec<_> = p.rules.iter().filter(|r| r.enabled).collect();
-    let mut stats: Vec<_> = rules.iter().map(|_| Stats::default()).collect();
+    let mut index = PolicyIndex::new(p);
+    let mut previous = old.map(PolicyIndex::new);
+    let mut stats: Vec<_> = p.rules.iter().map(|_| Stats::default()).collect();
     let mut pairs = BTreeMap::new();
     let mut findings = vec![];
     let mut failures = BTreeMap::new();
     let mut differences = vec![];
     let mut changed = 0;
     let mut samples = 0;
-    let mut budget = 10_000_000usize;
-    let cost = p.rules.len() + p.requirements.len() + old.map_or(0, |o| o.rules.len()) + 1;
-    let complete = visit(p, old, false, |f, reply| {
-        let matched: Vec<_> = rules
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| r.matches(f))
-            .map(|(i, _)| i)
-            .collect();
-        let work = cost.saturating_mul(1 + matched.len());
-        if work > budget || samples >= 100000 || pairs.len() > 4096 {
+    let mut work = Work::new(10_000_000);
+    let complete = visit(p, old, false, |f, reply, _| {
+        if samples >= 100000 || !work.spend(1) {
             return false;
         }
-        budget -= work;
-        samples += 1;
-        let result = p.resolve(f, reply, None);
-        // Disabling an application rule can remove a protective fallback
-        // even if every exact match would get the same directional default.
-        if matches!(result.reason, "unknown_identity" | "changed_identity")
-            && let Some((i, r)) = rules
-                .iter()
-                .enumerate()
-                .filter(|(_, r)| r.mismatch(f) == Some(result.reason))
-                .max_by_key(|(i, r)| (r.state.is_some(), std::cmp::Reverse(*i)))
-        {
-            let after = p.resolve(f, reply, Some(&r.id));
-            if after.action != result.action || after.log != result.log {
-                stats[i].changes += 1;
-                stats[i].preview = Some(
-                    json!({"before":{"facts":f,"reply":reply,"decision":result},"after_disable":after}),
-                );
-            }
-        }
+        let Some((result, after, winner)) = index.evaluate(f, reply, &mut work) else {
+            return false;
+        };
+        let before = if let Some(o) = &mut previous {
+            let Some((before, _, _)) = o.evaluate(f, reply, &mut work) else {
+                return false;
+            };
+            Some(before)
+        } else {
+            None
+        };
         let witness = || json!({"facts":f,"reply":reply,"decision":result});
-        if let Some(o) = old {
-            let before = o.resolve(f, reply, None);
-            if before != result {
-                changed += 1;
-                if differences.len() < 64 {
-                    differences.push(json!({"before":before,"after":witness(),"verdict_changed":before.action!=result.action}))
+        let Some(assertions) = index.requirements(f, &mut work) else {
+            return false;
+        };
+        for a in assertions {
+            if a.action != result.action && !failures.contains_key(&a.id) {
+                if !work.spend(p.rules.len() + 1) {
+                    return false;
                 }
+                failures.insert(&a.id,json!({"assertion":a.id,"expected":a.action,"example":witness(),"preview":correction(p,f,a.action)}));
             }
         }
-        for a in &p.requirements {
-            if a.matches(f) && a.action != result.action {
-                failures.entry(&a.id).or_insert_with(||json!({"assertion":a.id,"expected":a.action,"example":witness(),"preview":correction(p,f,a.action)}));
+        let matched = index.matches();
+        if !work.spend(
+            matched
+                .len()
+                .saturating_mul(matched.len().saturating_sub(1))
+                / 2,
+        ) {
+            return false;
+        }
+        samples += 1;
+        // Identity fallback has no rule ID in the outcome, but disabling
+        // the rule that triggered it can still change enforcement.
+        if result.rule.is_none()
+            && let Some(i) = winner
+            && (after.action != result.action || after.log != result.log)
+        {
+            stats[i].changes += 1;
+            stats[i].preview = Some(
+                json!({"before":{"facts":f,"reply":reply,"decision":result},"after_disable":after}),
+            );
+        }
+        if let Some(before) = before
+            && before != result
+        {
+            changed += 1;
+            if differences.len() < 64 {
+                differences.push(json!({"before":before,"after":witness(),"verdict_changed":before.action!=result.action}))
             }
         }
         for (pos, &i) in matched.iter().enumerate() {
-            let r = rules[i];
+            let r = &p.rules[i];
             let st = &mut stats[i];
             st.matched += 1;
             if result.rule == Some(&r.id) {
                 st.won += 1;
-                let after = p.resolve(f, reply, Some(&r.id));
                 let changes = after.action != result.action || after.log != result.log;
                 if changes {
                     st.changes += 1
@@ -400,7 +413,7 @@ pub fn inspect(p: &Policy, old: Option<&Policy>, e: &Evidence) -> Value {
         true
     });
     let mut previews = vec![];
-    for (r, s) in rules.iter().zip(&stats) {
+    for (r, s) in p.rules.iter().zip(&stats).filter(|(r, _)| r.enabled) {
         previews.push(json!({"disable":r.id,"wins":s.won,"changed_verdict_or_log":s.changes,"example":s.preview}));
         if complete && s.matched > 0 && s.won == 0 && s.changes == 0 {
             findings.push(json!({"class":"shadowing","rule":r.id,"reason":"Earlier decisions cover every sampled match","example":s.blocked,"proposal":"disable"}));
@@ -416,7 +429,7 @@ pub fn inspect(p: &Policy, old: Option<&Policy>, e: &Evidence) -> Value {
         }
     }
     for ((i, j), (count, example)) in pairs {
-        let (a, b) = (rules[i], rules[j]);
+        let (a, b) = (&p.rules[i], &p.rules[j]);
         if count < stats[i].matched && count < stats[j].matched {
             findings.push(json!({"class":"partial_overlap","rules":[a.id,b.id],"reason":"Both predicates also match outside their intersection","example":example,"proposal":"review disabling either rule"}));
         }
@@ -445,10 +458,13 @@ pub fn inspect(p: &Policy, old: Option<&Policy>, e: &Evidence) -> Value {
     } else {
         "inconclusive"
     };
-    let history_complete = e
-        .history
-        .as_ref()
-        .is_some_and(|h| h.complete && rules.iter().all(|r| h.hits.contains_key(&r.id)));
+    let history_complete = e.history.as_ref().is_some_and(|h| {
+        h.complete
+            && p.rules
+                .iter()
+                .filter(|r| r.enabled)
+                .all(|r| h.hits.contains_key(&r.id))
+    });
     let comparison = old.map(|o| {
         json!({
             "previous":o.name,

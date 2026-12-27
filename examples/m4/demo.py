@@ -73,13 +73,17 @@ with tempfile.TemporaryDirectory() as tmp:
         origin='http://127.0.0.1:'+str(port)
         http.request('GET','/')
         assert b'Bastion' in http.getresponse().read()
-        if '--protected' in sys.argv:
-            from protected import run
+        if '--protected' in sys.argv or '--intelligence' in sys.argv:
             def restart():
                 global m
                 stop(m)
                 m=manager()
-            run(cli,admin,password,origin,sys.argv[sys.argv.index('--protected')+1],browser,restart)
+            if '--intelligence' in sys.argv:
+                from intelligence import run
+                run(cli, admin, password, origin, browser, restart)
+            else:
+                from protected import run
+                run(cli,admin,password,origin,sys.argv[sys.argv.index('--protected')+1],browser,restart)
             sys.exit()
         if browser:
             sp.run(['node.exe' if os.getenv('WSL_DISTRO_NAME') else 'node','dashboard/smoke.mjs',origin],check=True)
@@ -164,11 +168,16 @@ with tempfile.TemporaryDirectory() as tmp:
             conn.execute("CREATE TRIGGER refuse BEFORE INSERT ON audit BEGIN SELECT RAISE(FAIL,'audit unavailable'); END")
         cli('activate',False,id=pending_review['id'],approve=True)
         assert cli()['active']==temp
-        time.sleep(.8)
         with sqlite3.connect(db) as conn:
-            assert conn.execute('SELECT count(*) FROM traffic').fetchone()[0]==0
-            assert conn.execute('SELECT count(*) FROM approved').fetchone()[0]==1
             conn.execute('DROP TRIGGER refuse')
+        deadline = time.monotonic() + 5
+        while True:
+            with sqlite3.connect(db) as conn:
+                if not conn.execute("SELECT 1 FROM traffic WHERE flow='old'").fetchone():
+                    assert conn.execute('SELECT count(*) FROM approved').fetchone()[0]==1
+                    break
+            assert time.monotonic() < deadline, 'expired traffic was not pruned after audit recovery'
+            time.sleep(.1)
         start=int(time.time())-600
         with sqlite3.connect(db) as conn:
             conn.executemany("INSERT INTO traffic VALUES(?,'pressure',?)",(
@@ -187,7 +196,9 @@ with tempfile.TemporaryDirectory() as tmp:
                     conn.executemany("INSERT INTO traffic VALUES(?,'pressure',?)",(
                         (at,json.dumps(dict(at=at,evidence=dict(input=dict(dst='fixture')))))
                         for at in range(begin,begin+8)))
-                cli('train',approve=True,start=begin,end=begin+7)
+                review = cli('review_baseline', scope='host', start=begin, end=begin+7)
+                cli('refresh_baseline', approve=True, password=password, id=review['id'],
+                    scope='host', start=begin, end=begin+7)
             t=time.monotonic()
             for _ in range(10): status=cli()
             print('audit records',status['verified'],'mean status ms',round((time.monotonic()-t)*100,2),'db bytes',db.stat().st_size)
